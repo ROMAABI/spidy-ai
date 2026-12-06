@@ -1,1 +1,0 @@
-# Spidy AI TUI Package

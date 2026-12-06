@@ -1,574 +1,560 @@
-<div align="center">
+# ◆ SPIDY AI — Private Local LLM + Coding Agent in Your Terminal
 
-```
-                                     _     __         ___    ____
-                         _________  (_)___/ /_  __   /   |  /  _/
-                        / ___/ __ \/ / __  / / / /  / /| |  / /  
-                       (__  ) /_/ / / /_/ / /_/ /  / ___ |_/ /   
-                      /____/ .___/_/\__,_/\__, /  /_/  |_/___/   
-                          /_/            /____/                  
-```
+> Your local LLM deserves better than a raw `curl` loop.
+> **Chat, code, search the web, and run an autonomous ReAct agent — 100% offline, zero API bills, zero data leaks.**
 
-# Spidy AI
-
-**Your personal, system-aware AI assistant that lives in your terminal.**
-
-Not a chatbot. An AI OS layer that understands your hardware, your configs, your running services, and your habits.
-
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://python.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Arch Linux](https://img.shields.io/badge/Platform-Arch%20Linux-1793D1.svg)](https://archlinux.org)
-
-</div>
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue?style=for-the-badge)](https://www.python.org/)
+[![OpenTUI](https://img.shields.io/badge/OpenTUI-Bun_%2B_Solid-orange?style=for-the-badge)](https://github.com/sst/opentui)
+[![Local First](https://img.shields.io/badge/100%25-local-green?style=for-the-badge)](https://github.com/ggml-org/llama.cpp)
+[![Agent](https://img.shields.io/badge/agent-ReAct_tools-success?style=for-the-badge)](#-coding-agent-mode)
+[![Search](https://img.shields.io/badge/search-SearXNG_RAG-cyan?style=for-the-badge)](#-web-search--rag-pipeline)
+[![Themes](https://img.shields.io/badge/themes-7_built--in-blueviolet?style=for-the-badge)](#-themes)
 
 ---
 
-## What is Spidy AI?
+## Why SPIDY? Why is it useful?
 
-Spidy sits on your machine and acts like a senior Linux engineer who happens to be a great assistant. It launches your apps, manages your files, controls your media, monitors your system, writes code, remembers your habits, and speaks your language — literally.
+| Pain with cloud chatbots / raw `llama-server` | What SPIDY gives you |
+|---|---|
+| Monthly subscriptions, per-token billing | **One-time GGUF download. Chat unlimited, free forever.** |
+| Code / docs leave your machine | **Everything stays on localhost.** Models via `llama.cpp`, search via self-hosted SearXNG. |
+| `llama-server` has no history, no UI, no markdown | **Full TUI:** streaming markdown, code blocks with copy button, sidebar sessions, SQLite history. |
+| Copy-pasting code between chatbot and editor | **Autonomous coding agent** that reads/writes/edits/greps/runs commands *inside your repo*. |
+| Local models go stale (no 2026 knowledge) | **Privacy RAG:** auto-detects realtime questions → SearXNG → Jina Reader / Wikipedia → grounded answer with sources. |
+| Boring black terminal | **7 themes**, command palette, autocomplete, `Ctrl+B` sidebar. |
+
+**Use it for:**
+- Daily driver ChatGPT replacement that works on a train / VPS / air-gapped lab
+- Refactoring, scaffolding, and running tests without leaving the terminal
+- Research with citations without giving queries to Google
+- Demos on low-end hardware — Gemma 4B Q4 runs on CPU + 8 GB RAM
+
+---
+
+## 🎬 Demo
+
+[![Watch demo](assets/demo.gif)](assets/demo.mp4)
+
+> **Above:** auto-playing preview. Click it (or open [`assets/demo.mp4`](assets/demo.mp4)) for the full-quality video.
+> Launch → welcome → agent writes code → theme switch.
+
+---
+
+## 📸 Screenshots
+
+| Launch | Welcome |
+|---|---|
+| ![CLI launch](assets/00-cli-launch.png) | ![Welcome](assets/01-welcome.png) |
+
+| Agent tools in action | Code response with copy |
+|---|---|
+| ![Agent tools](assets/02-agent-tools.png) | ![Code response](assets/03-code-response.png) |
+
+| Theme: Tokyo Night | Theme: Cyberpunk | Theme: Nord |
+|---|---|---|
+| ![Tokyo Night](assets/04-tokyo-night.png) | ![Cyberpunk](assets/05-cyberpunk.png) | ![Nord](assets/06-nord.png) |
+
+Switch anytime: `/theme cyberpunk`
+
+---
+
+## ✨ Features
+
+- **💬 Chat mode** — token streaming, `⚡ Xs` timing badge, rich markdown, `❐ Copy` / `Ctrl+Y`
+- **🤖 Agent mode** — multi-turn ReAct loop, auto intent-detect (`create a script`, `run pytest`…) or `/mode agent`
+  - Tools: `read_file` · `write_file` · `edit_file` · `list_dir` (50 entries, non-recursive) · `grep_search` · `run_command` · `web_search` · `webfetch`
+  - Sandboxed to `workspace_dir` (default `.`), path-escape blocked
+- **🖼 Attachments** — images/videos/PDF/text/code via `/attach`, `Ctrl+O` picker, drag-style paste, or `Ctrl+V` clipboard image/text; multimodal via llama.cpp `--mmproj`
+- **🔍 Web Search RAG** — query rewrite from chat history, intent routing, entity relevance gate, local SearXNG → public fallback → DuckDuckGo, retailer pages for availability, Jina Reader / direct fetch deep-read → grounded answer with sources
+- **🛑 Cancellation** — `Ctrl+C`, `/stop`, or `Ctrl+X s` cancels the active turn; queued messages continue
+- **🎨 7 themes** — `tokyo-night` (default), `dracula`, `deep-purple`, `nord`, `cyberpunk`, `emerald`, `system` (transparent)
+- **🧠 Model registry** — auto-discovers `models/*.gguf`, auto-detects loaded model from `/v1/models`, switch live
+- **🌐 Web UI** — the same server serves a browser app: `/web` or `Ctrl+W` prints a one-time pairing link; chats are shared with the TUI
+- **📁 Sessions** — SQLite, auto-titles, search, rename/delete, fresh `New chat` on launch, `--continue` to resume, message queue
+- **⌨️ Power UX** — `/` autocomplete, `Ctrl+P` palette, responsive `Ctrl+B` sidebar, `Ctrl+N/L/Y/C/D`, Pac-Man live agent status
+
+---
+
+## 🚀 Quickstart (5 minutes)
 
 ```bash
-# Open an app
-you:  open firefox
-spydy: Opening Firefox.
+# 1. Clone + install
+git clone https://github.com/ROMAABI/spidy-ai.git spidy
+cd spidy
+pip install -e .
 
-# Check your system
-you:  how's my RAM
-spydy: RAM: 34% used (5.2 GB / 15.3 GB)
+# 2. Get a model (~5.6 GB) — the default config/service expects this one
+mkdir -p models
+wget -O models/Qwen3.5-9B-abliterated.Q4_K_M.gguf \
+  https://huggingface.co/mradermacher/Qwen3.5-9B-abliterated-GGUF/resolve/main/Qwen3.5-9B-abliterated.Q4_K_M.gguf
 
-# Voice interaction
-you:  "Hey Spidy, play some music"
-spydy: [opens Spotify, starts playback]
+# Optional: vision projector for image/video attachments (Abiray GGUF repo)
+# wget -O models/mmproj-f16.gguf \
+#   https://huggingface.co/Abiray/Qwen3.5-9B-abliterated-GGUF/resolve/main/mmproj-f16.gguf
 
-# Multi-step commands
-you:  open firefox and close it after 5 seconds
-spydy: [opens Firefox, waits, closes it]
+# 3. Start llama.cpp server
+llama-server -m models/Qwen3.5-9B-abliterated.Q4_K_M.gguf \
+  --port 8080 --ctx-size 32768
+# For image/video attachments, download the optional mmproj above and append:
+#   --mmproj models/mmproj-f16.gguf
+
+# 4. Launch (new terminal)
+spidy
+# or: python main.py
 ```
+
+You should see the welcome screen (`assets/01-welcome.png`). Type `hello` → streaming reply. Done.
 
 ---
 
-## Demo
-
-> **Note:** Screenshots and GIFs are generated from the actual running application.
-> Run `python3 main.py --ui tui` to see Spidy in action.
-
-| Feature | Preview |
-|---------|---------|
-| **Chat Interface** | `docs/screenshots/main-ui.png` |
-| **Voice Mode** | `docs/screenshots/voice-mode.png` |
-| **Skills Execution** | `docs/screenshots/skills.png` |
-| **Theme Engine** | `docs/screenshots/themes.png` |
-| **Context Panel** | `docs/screenshots/context-panel.png` |
-
----
-
-## Features
-
-### Core Capabilities
-
-| Capability | Status | Description |
-|------------|--------|-------------|
-| **Local LLM** | ✅ | Ollama + OpenRouter with streaming responses |
-| **System Profile** | ✅ | Auto-detects hardware, OS, desktop, installed tools |
-| **Diagnostics** | ✅ | Full system health: CPU, RAM, disk, services, logs |
-| **Memory** | ✅ | Persistent conversation + semantic vector search (SQLite + ChromaDB) |
-| **Skills** | ✅ | 62 skills for system control, files, media, coding, schedule |
-| **Voice** | ✅ | Wake word detection, STT (Whisper), streaming TTS (gTTS) |
-| **Terminal UI** | ✅ | Textual-based with chat, sidebar, themes, real-time stats |
-| **CLI** | ✅ | `diagnose`, `profile`, `snapshot`, `doctor` commands |
-| **Agent Modes** | ✅ | @plan, @build, @general, @system, @research |
-| **Permission System** | ✅ | Risk-based safety controls for dangerous commands |
-| **Bilingual** | ✅ | Tamil + English + Tanglish automatic detection |
-
-### 62 Built-in Skills
-
-<details>
-<summary><b>System Control (15 skills)</b></summary>
-
-| Skill | What it does |
-|-------|-------------|
-| AppControlSkill | Open, close, focus apps and websites by name |
-| VolumeSkill | Volume up/down/mute/unmute |
-| BrightnessSkill | Screen brightness control |
-| ScreenshotSkill | Capture screenshots (area, window, full) |
-| ScreenRecordSkill | Start/stop screen recording |
-| WifiSkill | WiFi on/off, scan networks |
-| BluetoothSkill | Bluetooth management |
-| BatterySkill | Battery status and monitoring |
-| DisplaySkill | Display resolution and settings |
-| WorkspaceSkill | Hyprland workspace management |
-| WallpaperSkill | Change wallpaper |
-| NightModeSkill | Night light/blue filter |
-| DoNotDisturbSkill | Notification suppression |
-| ProcessSkill | Kill/list processes |
-| SystemStatsSkill | CPU, RAM, disk, network stats |
-
-</details>
-
-<details>
-<summary><b>Schedule & Productivity (15 skills)</b></summary>
-
-| Skill | What it does |
-|-------|-------------|
-| SetReminderSkill | Set one-time reminders |
-| ListRemindersSkill | View all active reminders |
-| DeleteReminderSkill | Remove reminders |
-| RecurringAlarmSkill | Daily/weekly recurring alarms |
-| AddTodoSkill | Create todo items |
-| ListTodosSkill | View todo list |
-| MarkTodoSkill | Mark todos as complete |
-| DailyBriefingSkill | Morning briefing with schedule |
-| PomodoroSkill | Pomodoro timer for focus sessions |
-| StudyTrackerSkill | Track study time |
-| DeadlineAlertSkill | Deadline notifications |
-| CalendarSyncSkill | Calendar integration |
-| QuickNoteSkill | Jot quick notes |
-| NoteSearchSkill | Search through notes |
-| WeeklySummarySkill | Weekly activity summary |
-
-</details>
-
-<details>
-<summary><b>File Management (20 skills)</b></summary>
-
-| Skill | What it does |
-|-------|-------------|
-| FindFileSkill | Find files by name/pattern |
-| GrepFileSkill | Search file contents |
-| OpenFileSkill | Open files with default app |
-| MoveCopyDeleteSkill | Move, copy, delete files |
-| RenameSkill | Rename files with patterns |
-| CreateFolderSkill | Create directory structures |
-| ArchiveSkill | Compress/extract archives |
-| DuplicatesSkill | Find duplicate files |
-| LargeFilesSkill | Find large files consuming space |
-| OldFilesSkill | Find old/stale files |
-| DownloadUrlSkill | Download files from URLs |
-| MonitorDownloadsSkill | Watch download directory |
-| AutoSortSkill | Auto-organize files by type |
-| TorrentSkill | Torrent management |
-| YtDlpSkill | YouTube video/audio downloading |
-| AnimeRenameSkill | Rename anime episodes |
-| DotfilesSkill | Manage dotfiles |
-| SyncExternalSkill | Sync external drives |
-| DiskUsageSkill | Disk space analysis |
-| TrashSkill | Manage trash/recycle bin |
-
-</details>
-
-<details>
-<summary><b>Coding Assistant (15 skills)</b></summary>
-
-| Skill | What it does |
-|-------|-------------|
-| ReadAndSummarizeSkill | Summarize files and codebases |
-| ExplainFunctionSkill | Explain what a function does |
-| TraceExecutionSkill | Trace code execution flow |
-| DetectCodeSmellsSkill | Identify code quality issues |
-| ExplainProjectStructureSkill | Map project architecture |
-| ParseErrorSkill | Debug error messages |
-| FindDeadCodeSkill | Find unused code |
-| ExplainRegexSkill | Explain regex patterns |
-| ExplainSqlSkill | Explain SQL queries |
-| ExplainConfigSkill | Explain config file formats |
-| GenerateFunctionSkill | Generate functions from description |
-| GenerateBoilerplateSkill | Generate project boilerplate |
-| GenerateTestsSkill | Generate test cases |
-| GenerateTypeHintsSkill | Add type hints to Python |
-| GenerateDocstringsSkill | Generate docstrings |
-
-</details>
-
-<details>
-<summary><b>Standalone Skills (7 skills)</b></summary>
-
-| Skill | What it does |
-|-------|-------------|
-| AppsSkill | Application launching |
-| SysinfoSkill | System information queries |
-| MediaSkill | Music/video control |
-| SearchSkill | Web and local search |
-| MessagingSkill | Message composition |
-| CodeExecutorSkill | Execute code snippets |
-| ClipboardSkill | Clipboard operations |
-
-</details>
-
-### Agent Modes
-
-| Mode | Description | Can Modify Files |
-|------|-------------|-----------------|
-| `@plan` | Read-only planning and analysis | No |
-| `@build` | Full implementation mode | Yes |
-| `@general` | Standard chat mode | Yes |
-| `@system` | Linux system administration | Yes |
-| `@research` | Deep codebase analysis | No |
-
----
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Spidy AI TUI                         │
-│  ┌──────────┬──────────────────┬─────────────────────┐  │
-│  │  Header  │    Chat View     │   Context Panel     │  │
-│  │  Status  │  Streaming LLM   │   • Model Status    │  │
-│  ├──────────┤  Messages        │   • TTS Status      │  │
-│  │  Prompt  │  Skill Execution │   • Git Status      │  │
-│  │  Bar     │  Thinking Blocks │   • System Health   │  │
-│  ├──────────┴──────────────────┴─────────────────────┤  │
-│  │                    Footer                         │  │
-│  └───────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────┘
-                          │
-┌─────────────────────────▼───────────────────────────────┐
-│                   Backend Manager                       │
-│  ┌─────────────┐  ┌──────────────┐  ┌───────────────┐   │
-│  │   Intent    │  │  Streaming   │  │   Permission  │   │
-│  │   Router    │  │  LLM Engine  │  │   System      │   │
-│  │  (pre-LLM)  │  │  (OpenRouter │  │  (risk-based  │   │
-│  │             │  │   + Ollama)  │  │   safety)     │   │
-│  └──────┬──────┘  └──────┬───────┘  └───────┬───────┘   │
-└─────────┼────────────────┼───────────────────┼──────────┘
-          │                │                   │
-┌─────────▼────────────────▼───────────────────▼────────-──┐
-│                    Core Engine                           │
-│  ┌────────┐ ┌────────┐ ┌───────-─┐ ┌──────────────────-┐ │
-│  │  TTS   │ │  STT   │ │ Memory  │ │  System Profile   │ │
-│  │(stream)│ │ Whisper│ │(SQLite  │ │  (hw, OS, tools)  │ │
-│  │        │ │        │ │+Chroma) │ │                   │ │
-│  └────────┘ └────────┘ └────────-┘ └──────────────────-┘ │
-└─────────────────────────────────────────────────────────-┘
-                          │
-┌─────────────────────────▼───────────────────────────────┐
-│                      Skills                             │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐    │
-│  │  System  │ │ Schedule │ │  Files   │ │  Coding  │    │
-│  │  (15)    │ │  (15)    │ │  (20)    │ │  (15)    │    │
-│  └──────────┘ └──────────┘ └──────────┘ └──────────┘    │
-│  ┌─────────-─┐ ┌──────────┐ ┌──────────┐                │
-│  │ Standalone│ │  Search  │ │  Media   │                │
-│  │   (7)     │ │          │ │          │                │
-│  └──────────-┘ └──────────┘ └──────────┘                │
-└─────────────────────────────────────────────────────────┘
-```
-
-### Streaming TTS Pipeline
-
-```
-LLM Token Stream
-    │
-    ▼
-Sentence Buffer — splits on . ! ? / newlines / 300-char limit
-    │
-    ▼
-clean_text() — removes emojis, markdown, symbols, borders
-    │
-    ▼
-Thread-safe Queue → Background Worker
-                        │
-                    gTTS → ffmpeg → normalize → sd.play()
-                        │
-                    Next sentence generates while current plays
-```
-
----
-
-## Quick Start
+## 📦 Installation — full guide
 
 ### Prerequisites
 
-```bash
-# Python 3.12+
-python3 --version
+| Need | Version / notes |
+|---|---|
+| Python | 3.11+ (`python3 --version`) |
+| llama.cpp `llama-server` | [install guide](https://github.com/ggml-org/llama.cpp) or `pip install llama-cpp-python[server]` — any OpenAI-compatible `/completion` endpoint works |
+| Docker / Podman | *Optional*, only for private SearXNG search |
+| `wl-copy` / `xclip` | *Optional*, for `/copy` on Wayland / X11 |
 
-# Ollama (for local models)
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull gemma4:e2b
-
-# System dependencies
-sudo pacman -S ffmpeg portaudio   # Arch
-sudo apt install ffmpeg portaudio  # Debian/Ubuntu
-```
-
-### Installation
+### Option A — venv (recommended)
 
 ```bash
-# Clone
-git clone https://github.com/ROMAABI/spidy-ai.git
-cd spidy-ai
-
-# Create virtual environment
-python3 -m venv venv
-source venv/bin/activate
-
-# Install dependencies
+python3 -m venv .venv && source .venv/bin/activate
+pip install -U pip
 pip install -e .
-pip install pyyaml ollama chromadb gtts sounddevice numpy
-pip install textual textual-dev
-pip install "openai>=1.0" python-dotenv
-pip install faster-whisper psutil
+spidy --help          # Bun deps for tui-ts/ are installed on first launch
 ```
 
-### Configuration
-
-1. **API Key** — Create `.env`:
-   ```bash
-   echo "OPENROUTER_API_KEY=your-key-here" > .env
-   ```
-   Get a key at [openrouter.ai/keys](https://openrouter.ai/keys)
-
-2. **Config** — Edit `config.yaml`:
-   ```yaml
-   brain:
-     provider: openrouter
-     cloud_model: deepseek/deepseek-chat-v3-0324
-     local_model: gemma4:e2b
-   tts:
-     volume: 85
-   ```
-
-### Run
+### Option B — user install
 
 ```bash
-# Terminal UI (recommended)
-python3 main.py --ui tui
-
-# CLI interactive mode
-python3 main.py
-
-# Single query
-python3 main.py "how much RAM am I using?"
-
-# System commands
-python3 main.py diagnose
-python3 main.py profile
-python3 main.py snapshot take
-python3 main.py doctor
+pip install --user -e .
 ```
+
+### Install `llama-server` (if you don't have it)
+
+```bash
+# Ubuntu / Debian — build from source
+git clone https://github.com/ggml-org/llama.cpp.git
+cmake llama.cpp -B llama.cpp/build -DBUILD_SHARED_LIBS=OFF
+cmake --build llama.cpp/build --config Release -j
+sudo cp llama.cpp/build/bin/llama-server /usr/local/bin/
+
+# macOS
+brew install llama.cpp
+```
+
+### Download models
+
+Place any `.gguf` in `models/`. They auto-appear in `spidy models`.
+
+```bash
+# Small + fast (CPU-friendly)
+wget -O models/gemma-3-4b-it-Q4_K_M.gguf \
+  https://huggingface.co/bartowski/gemma-3-4b-it-Q4_K_M.gguf
+
+# Larger / smarter — example
+# wget -O models/gemma-2-9b-it-Q4_K_M.gguf <huggingface-url>
+ls -lh models/
+spidy models
+```
+
+Start server with your pick:
+
+```bash
+llama-server -m models/gemma-3-4b-it-Q4_K_M.gguf \
+  --port 8080 --ctx-size 32768 --n-predict -1
+curl http://127.0.0.1:8080/health  # should return 200
+```
+
+The `gemma-llama-server` user service picks automatically: **`Qwen3.5-4B_Abliterated.Q4_K_M`** while the laptop is on battery, **`Qwen3.5-9B-abliterated.Q4_K_M`** when plugged in. A 30-second user timer (`gemma-power-model.timer`) restarts the server when the power source changes. Force a choice with `SPIDY_FORCE_MODEL=small` or `=large` for the service environment.
+
+Context is set to **32,768 tokens** (`--ctx-size 32768`). At that size the Qwen3.5-9B KV cache uses ~4 GiB and llama.cpp settles around ~9 GiB RAM. Prefill cost is proportional to the tokens actually sent, so a short task is still fast — only a conversation that actually fills 32K tokens becomes slow on CPU.
+
+### (Optional) Private web search with SearXNG
+
+Without this, SPIDY still falls back to public SearXNG / Wikipedia / DuckDuckGo. With it, queries never leave your LAN.
+
+```bash
+./scripts/run_searxng.sh
+# → http://localhost:8888
+# In-app: /websearch status
+```
+
+Script does: detect `docker`/`podman` → generate `searxng/settings.yml` (secret + `json` format) → run `searxng/searxng:latest` on `8888`.
 
 ---
 
-## Usage
+## 🖥️ Usage
 
-### Terminal UI
+### Launch
 
 ```bash
-python3 main.py --ui tui
+spidy                  # OpenTUI client (Bun + Solid)
+python main.py               # same, without install
+spidy -s <session_id>  # open a specific session
+spidy --continue       # open the last session (default: fresh New chat)
+spidy -m <model_name>  # start with specific model
 ```
 
-**Key Bindings:**
+`spidy` starts the shared server (`core/webui.py`) and hands the terminal
+to the OpenTUI client in `tui-ts/` (Bun + Solid). On first launch
+`scripts/install_tui_deps.sh` installs the Bun dependencies (and again whenever
+`bun.lock` changes); the launch stops with an error if Bun is missing or the
+install fails. The client pairs with the server using a one-time link, then
+talks to the same `/api` routes the web UI uses, so terminal and browser share
+sessions. The server exposes `/api/agent` (SSE), tool permissions and the
+provider catalog, so the client has agent mode, tool calls and approval prompts.
+The Python (Textual) TUI is no longer part of the launch path.
+
+### Web UI (paired, OpenCode-style)
+
+```bash
+spidy                 # then type /web (or press Ctrl+W)
+spidy web             # standalone: prints "Pair: http://127.0.0.1:47317/pair?token=…"
+```
+
+The TUI starts a local server that serves the React app from `web/dist` and the
+`/api` routes from `core/webui.py`; `/web` (or `Ctrl+W`) mints a one-time
+pairing link: `/web` opens it in your browser, and the OpenTUI client shows
+it above the chat (click it to copy). Links work once and expire after five minutes;
+opening one sets an `HttpOnly` session cookie (30 days) and redirects to the app. The browser and the terminal
+share one SQLite session store, so chats started in either show up in both. The
+web UI is chat-only (Agent mode stays in the TUI), locks the model to the one the
+server has loaded, and stops when the TUI exits.
+
+### CLI reference
+
+| Command | What it does |
+|---|---|
+| `spidy` | Open the OpenTUI client (auto-starts `systemd --user gemma-llama-server` if present, warns otherwise) |
+| `spidy models` | Table of discovered `models/*.gguf` + which is active |
+| `spidy model [name]` | No arg = list; with arg = switch active model |
+| `spidy switch <name>` | Switch active model alias |
+| `spidy web` | Serve the web UI and print a one-time pairing link (`--port`, `--host`, `--open/--no-open`) |
+| `spidy sessions` | List saved sessions (`id  title  updated_at`) |
+| `spidy config` | Print resolved config as JSON |
+
+Flags: `--session/-s <id>`, `--continue/-c`, `--model/-m <name>`.
+
+Every launch opens an empty `New chat` (landing screen); old sessions stay in
+the sidebar. Use `--continue` to reopen the last conversation. `Ctrl+N` starts
+another empty chat without creating a DB row until the first message is sent.
+
+### In-app slash commands
+
+| Command | Example |
+|---|---|
+| `/help` | cheatsheet |
+| `/mode [chat\|agent]` | `/mode agent` — force coding agent |
+| `/agent [on\|off\|status\|dir <path>]` | `/agent dir ~/projects/myapp` — set sandbox |
+| `/web` | open the web UI in a browser (pairing link, shared sessions) |
+| `/websearch [on\|off\|status\|test <q>\|url <url>]` | `/websearch test latest OpenTUI release` |
+| `/theme [name]` | `/theme opencode`, `/theme violet`, `/theme dark`, `/theme light`, `/theme system` (OpenTUI) |
+| `/model [name]` | `/model gemma-3-4b-it` |
+| `/sidebar [show\|hide\|toggle]` | sidebar nav |
+| `/copy` | copy last reply |
+| `/clear` · `/new` · `/delete` · `/history` | manage view / sessions |
+| `/attach [path]` | attach an image/video/PDF/text file (no arg opens picker) |
+| `/stop` | cancel the running agent turn |
+| `/logs` | tail `~/.local/state/spidy/server.log` in a panel |
+| `/rename <name>` · `/stats` · `/config` | rename / token stats / dump config |
+| `/system [text]` | show or set the chat system prompt (OpenTUI) |
+| `/exit` | quit |
+
+Type `/` for autocomplete, or `Ctrl+P` for palette.
+
+### OpenTUI keyboard shortcuts
 
 | Key | Action |
-|-----|--------|
-| `Ctrl+C` | Quit |
-| `Ctrl+L` | Clear chat |
-| `Ctrl+S` | Toggle sidebar |
-| `Ctrl+T` | Toggle TTS on/off |
-| `Ctrl+V` | Toggle voice mode |
-| `Ctrl+P` | Command palette |
-| `F1` | Help dialog |
-| `Ctrl+J` / `Ctrl+K` | Navigate messages |
-| `Ctrl+Home` / `Ctrl+End` | Jump to top/bottom |
-| `Ctrl+R` | Toggle thinking display |
+|---|---|
+| `Enter` | Send |
+| `Shift+Enter` | Newline |
+| `Tab` | Switch chat / agent mode (completes commands or `/attach` paths while the palette/path list is open) |
+| `Ctrl+X` then `n` | New session |
+| `Ctrl+X` then `s` | Stop the active turn |
+| `Ctrl+X` then `l` | Server log panel |
+| `Ctrl+X` then `m` | Model picker |
+| `Ctrl+X` then `t` | Theme picker |
+| `Ctrl+X` then `a` | Switch chat / agent mode |
+| `Ctrl+X` then `b` | Toggle sidebar |
+| `Ctrl+X` then `h` | Commands & keys |
+| `Ctrl+X` then `q` | Quit |
+| `Ctrl+O` | File picker / attach |
+| `Ctrl+V` | Paste clipboard text, or attach a clipboard image when one is present (`wl-paste` / `xclip`) |
+| `Ctrl+U` | Clear the message queue |
+| `Ctrl+P` | Command palette (`/`) |
+| `Ctrl+B` | Toggle sidebar (hidden below 120 cols; overlay when manually opened narrow) |
+| `Ctrl+N` | New session |
+| `Ctrl+L` | Clear session |
+| `Ctrl+T` | Theme picker |
+| `Ctrl+K` | Pick a provider model |
+| `Ctrl+Y` | Copy last reply (OSC 52) |
+| `Ctrl+W` | Pair a browser |
+| `Ctrl+C` | Cancel the running turn (never exits the TUI) |
+| `Ctrl+D` / `Ctrl+Q` | Quit |
+| `F1` | Commands & keys |
 
-### Voice Mode
+The OpenTUI client has its own theme model (`/theme`): names `opencode`,
+`violet`, `cyan`, `emerald`, `system`, plus `mode` `system` (follow the
+terminal's light/dark appearance), `dark` or `light`. The `system` theme reads
+the terminal palette over OSC and repaints when the terminal changes; choices
+are saved in `~/.config/spidy/tui-ts.json`.
 
-1. Press `Ctrl+V` to arm the wake word detector
-2. Say **"Spidy"** followed by your command
-3. Speak naturally in Tamil, English, or Tanglish
-4. Spidy responds with voice when TTS is enabled
-5. Press `Ctrl+V` again to disarm
+The same file holds the editable system prompt and sampling defaults:
+```json
+{
+  "systemPrompt": "",
+  "sampling": { "temperature": 0.6, "top_p": 0.9, "repeat_penalty": 1.1, "no_think": true }
+}
+```
+`/system <text>` updates `systemPrompt`. Sampling is sent to llama.cpp;
+`no_think` disables Qwen "thinking" mode for faster casual chat.
 
-**Wake words:** Spidy, Spidey, Spider, Speedy
+### Providers
 
-### Slash Commands
+The local llama.cpp server is the default provider and the first entry in the
+model picker. Extra OpenAI-compatible endpoints (Ollama, LM Studio, a second
+llama.cpp instance) are listed from a JSON array:
 
-| Command | Description |
-|---------|-------------|
-| `/clear` | Clear chat history |
-| `/sidebar` | Toggle context panel |
-| `/tts` | Toggle text-to-speech |
-| `/voice` | Toggle wake word detection |
-| `/model <name>` | Switch AI model |
-| `/theme` | Toggle dark/light theme |
-| `/think` | Show/hide AI thinking |
-| `/check` | Run system diagnostics |
-| `/summarize` | Summarize session |
-| `/help` | Show help dialog |
+```bash
+export SPIDY_PROVIDERS='[
+  {"id":"ollama","name":"Ollama","base_url":"http://127.0.0.1:11434",
+   "models":["qwen2.5-coder:7b"]}
+]'
+spidy
+```
+
+`GET /api/providers` returns the catalog (`default`, `active`, `providers[]`
+with `is_default`); `POST /api/models {"provider":"ollama","name":"…"}` points
+the client at that endpoint and saves `base_url` + `model`. The picker groups
+models by provider; `Ctrl+K` or `/model` opens it.
+
+## 🖼 Attachments & multimodal input
+
+Attach files with `/attach <path>` (Tab completes paths), `Ctrl+O` (file picker),
+or by pasting one or more file paths into the composer (quoted, escaped, or
+`file://` URIs). `Ctrl+V` pastes clipboard text and attaches a clipboard image
+when one is present (`wl-paste` on Wayland, `xclip` on X11). Up to 8 files,
+20 MB each; chips appear above the input and Backspace on an empty prompt removes
+the last chip. Terminals that send bracketed paste (middle click, Ctrl+Shift+V)
+insert text directly.
+
+| Type | Handling |
+|---|---|
+| Images (`png/jpg/webp/gif`) | Resized to ≤1024 px, sent as OpenAI `image_url` data URIs. Needs llama.cpp started with `--mmproj`. |
+| Video (`mp4/mov/webm/…`) | `ffmpeg` samples up to 8 frames (768 px, ~1/s, evenly spaced for longer clips) and sends them in order with a note like “These are 8 frames sampled from a video of duration 10.0 seconds”. Audio is skipped for now. If `ffmpeg` is missing: `sudo pacman -S ffmpeg`. |
+| PDF | `pdftotext` extracts text (`sudo pacman -S poppler` if missing). |
+| Text/code | Quoted context block with filename, capped at ~6000 tokens. |
+
+Stored copies live in `~/.local/share/spidy/attachments/<session_id>/` and the
+DB keeps the references, so reopening a session restores the chips. Image data
+is only re-sent for the last two turns; older attachments become `[image: name]`
+markers to save context. The status bar uses the server's real `prompt_n`
+(including cached prompt tokens) so image tokens count toward `ctx`.
+
+In the transcript, the user message shows name/size/type chips. Inline previews
+use the kitty graphics protocol when available, then colorless `chafa` art, then
+a text-only chip. Nothing is drawn that can shift the composer layout.
+
+Requires vision-enabled llama.cpp:
+
+```bash
+llama-server -m models/Qwen3.5-9B-abliterated.Q4_K_M.gguf \
+  --port 8080 --ctx-size 32768
+# Add --mmproj models/mmproj-f16.gguf if you downloaded the optional projector.
+```
+
+Without `--mmproj`, attaching an image/video returns a clear error instead of
+silently dropping it. Works in chat and agent mode, with web search on or off.
 
 ---
 
-## Configuration Reference
+## 🤖 Coding Agent Mode — with examples
 
-```yaml
-assistant:
-  name: Spidy
-  language: auto        # auto-detect Tamil / English / Tanglish
-  voice_mode: true
+Trigger: `/mode agent`, `/agent on`, or just ask something code-ish.
 
-brain:
-  provider: openrouter  # "openrouter" or "ollama"
-  cloud_model: deepseek/deepseek-chat-v3-0324
-  local_model: gemma4:e2b
-  temperature: 0.7
+**Tools the model can call:**
 
-stt:
-  model: small
-  device: cpu
-  compute_type: int8
-  sample_rate: 16000
+| Tool | Signature |
+|---|---|
+| `read_file` | `(path, start_line?, end_line?)` — line-numbered view |
+| `write_file` | `(path, content)` — create/overwrite, makes parent dirs |
+| `edit_file` | `(path, old_str, new_str)` — exact match, rejects ambiguous |
+| `list_dir` | `(path=".")` — max 50 entries, non-recursive |
+| `grep_search` | `(query, path=".")` — `rg` if present, Python fallback |
+| `run_command` | `(command, timeout=30)` — bash in workspace, stdout/stderr capped |
+| `web_search` | `(query, top_n?)` — current facts, prices, availability, news; retailer domains preferred |
+| `webfetch` | `(url, format?)` — fetch an HTTP(S) page as readable text; content is untrusted data |
 
-tts:
-  volume: 85
-  english:
-    engine: google
+**Try:**
 
-memory:
-  sqlite_path: memory/spidy.db
-  chroma_path: memory/chroma
-  max_history: 20
-
-wake:
-  words: ["spidy", "spidey", "spider", "speedy"]
-  model: tiny
 ```
+> /mode agent
+> create a python CLI snake.py with argparse --length and run it
+> search for "def stream_chat" and add retry logic
+> run pytest -q and fix failures
+> /agent dir ~/projects/myapp
+```
+
+Safety: paths are resolved against workspace root — `../../etc` escapes are rejected. `run_command` refuses a denylist (`rm -rf /`, `mkfs`, fork bombs…) and times out. For untrusted repos, review diffs (`git diff`) before `/exit`.
 
 ---
 
-## Provider Setup
+## 🔍 Web Search & RAG pipeline — with examples
 
-### OpenRouter (Recommended)
-
-Access 200+ models including DeepSeek, Claude, Gemini, Llama, Mistral, Qwen.
-
-```yaml
-brain:
-  provider: openrouter
-  cloud_model: deepseek/deepseek-chat-v3-0324
+```
+> /websearch on
+> who is the current chief minister of Tamil Nadu?
+> latest OpenTUI release notes?
+> /websearch test OpenTUI python TUI
 ```
 
-### Ollama (Local, Offline)
+Flow (`core/orchestrator.py` + `core/research.py`):
 
-Run models locally without internet.
+1. `decide_search` — regex heuristics (latest/current/price/buy/availability/“do you know”) + LLM judge. Follow-ups are rewritten into standalone keyword queries using chat history; the final query is logged.
+2. Local SearXNG `:8888` (12s timeout, one retry) → public instances → DuckDuckGo; price/buy questions use `general,shopping`, retailer/review domains are preferred and Wikipedia is excluded.
+3. Entity relevance gate: the main entity must appear in a title/snippet; fewer than 2 hits triggers one broader search, then an explicit “Couldn't find reliable results for X”.
+4. For availability questions the Amazon/Flipkart search pages are fetched directly and linked. Deep-read top pages via Jina Reader with direct-page fallback (Cloudflare blocks are reported).
+5. `format_context` provides fetched page text, published dates and domains; answers open with the fact, include prices in ₹ with variant/seller/date and 2-3 buy domains. Sources show only pages actually used.
 
-```yaml
-brain:
-  provider: ollama
-  local_model: gemma4:e2b
-```
-
-### Dual Provider
-
-When `provider: openrouter`, Spidy attempts cloud first. If it fails, it falls back to Ollama automatically — no interruption.
+Manage: `/websearch status|off|url http://my-searxng:8888`. Resolved region comes from
+`[search].region` / `SPIDY_REGION` (default India); current month/year is added to
+time-sensitive queries.
 
 ---
 
-## Project Structure
+## ⚙️ Configuration
+
+Resolved order: `defaults` → config file → env vars → live server auto-detect.
+
+**File:** Linux `~/.config/spidy/config.toml`, macOS `~/Library/Application Support/spidy/config.toml` (`utils/paths.py` via `platformdirs`).
+
+```toml
+[server]
+base_url = "http://127.0.0.1:8080"
+
+[model]
+name = "Qwen3.5-9B-abliterated.Q4_K_M"
+temperature = 0.6
+
+[ui]
+title = "Spidy AI"
+name = "Abi"
+theme = "tokyo-night"   # tokyo-night|dracula|deep-purple|nord|cyberpunk|emerald|system
+
+[search]
+searxng_url = "http://localhost:8888"
+deep_read = true
+region = "India"          # added to price/latest/best queries
+
+[agent]
+enabled = true
+workspace_dir = "."
+max_steps = 10
+confirm_commands = false
+```
+
+| Env var | Overrides |
+|---|---|
+| `SPIDY_BASE_URL` | server URL |
+| `SPIDY_MODEL` | model name (else auto-detected from `/v1/models`) |
+| `SPIDY_THEME` | theme |
+| `SPIDY_AGENT_MODE` | `1/true/yes/on` |
+| `SPIDY_WORKSPACE` | workspace dir |
+| `SEARXNG_URL` | search URL |
+| `SPIDY_REGION` | user region for price/latest queries |
+| `SPIDY_TUI_DEBUG_LOG` | resize/debug log path (default `~/.local/state/spidy/tui-debug.log`) |
+
+Sessions DB lives in platform data dir (`sessions.sqlite3`, auto-created, empty sessions pruned).
+
+---
+
+## 🧱 Project structure
 
 ```
-spidy-ai/
-├── main.py                  # Entry point
-├── config.yaml              # Configuration
-├── app.tcss                 # TUI stylesheet
-├── .env                     # API keys (gitignored)
-│
+spidy/
+├── assets/                 # README screenshots + demo.mp4
+├── app/
+│   ├── cli.py              # typer entrypoint, server ensure, models/sessions/config cmds
+│   └── lifecycle.py        # /health, /v1/models detect, pgrep + SIGTERM cleanup
+├── config/
+│   ├── defaults.toml
+│   └── settings.py         # load/save, env resolution
 ├── core/
-│   ├── tts.py               # Streaming TTS engine
-│   ├── stt.py               # Speech-to-text (Whisper)
-│   ├── actions.py           # System action execution
-│   ├── permissions.py       # Risk-based permission system
-│   ├── brain.py             # LLM interaction
-│   ├── assistant.py         # Full assistant logic
-│   └── memory.py            # SQLite + ChromaDB memory
-│
-├── spidy_tui/
-│   ├── app.py               # Textual TUI
-│   ├── backend.py           # Async streaming backend
-│   ├── theme_manager.py     # Dynamic themes
-│   └── components/          # UI widgets
-│
-├── skills/
-│   ├── system/              # System control (15 skills)
-│   ├── schedule/            # Productivity (15 skills)
-│   ├── files/               # File management (20 skills)
-│   ├── coding/              # Code assistant (15 skills)
-│   └── *.py                 # Standalone skills (7)
-│
-├── spidy/
-│   ├── system_prompt.py     # AI identity
-│   ├── profile.py           # Hardware discovery
-│   ├── commands/            # Slash commands (20+)
-│   ├── agents/              # Agent modes (5)
-│   ├── memory/              # Memory management
-│   ├── rag/                 # RAG pipeline
-│   └── diagnostics/         # System diagnostics
-│
-└── docs/                    # Documentation assets
-    ├── screenshots/
-    ├── gifs/
-    ├── videos/
-    └── architecture/
+│   ├── agent.py            # ReAct loop (thought → parse_tool_calls → execute → observe)
+│   ├── tools.py            # WorkspaceTools + XML/JSON tool parser + system prompt
+│   ├── client.py           # llama.cpp /completion streaming (SSE), <|channel|> strip
+│   ├── orchestrator.py     # realtime heuristics + judge prompt + query candidates
+│   ├── research.py         # SearXNG / DDG / Jina Reader + query rewrite + relevance gate
+│   ├── attachments.py      # image/video/PDF/text preprocessing + data URIs
+│   ├── commands.py         # /command parser + help text
+│   └── titles.py           # auto session titles + background worker
+├── models/
+│   ├── registry.py         # *.gguf discovery + alias map
+│   └── *.gguf              # (gitignored) your weights
+├── sessions/
+│   ├── schema.py
+│   └── store.py            # SQLite sessions/messages
+├── tui/
+│   ├── app.py              # legacy prompt source (SYSTEM_PROMPT); not the active UI
+│   └── themes.py           # legacy Textual themes (inactive)
+├── tui-ts/                 # OpenTUI client (Bun + Solid)
+│   ├── src/app.tsx         # shell, keyboard dispatcher, overlays, command palette
+│   ├── src/chat.ts         # sessions, streaming, attachments, cancel/queue
+│   ├── src/attachments.ts  # path paste, chips, kitty/chafa preview helpers
+│   └── src/components/     # composer, sidebar, message cards, pacman status
+├── searxng/settings.yml    # generated by script (gitignored secret)
+├── scripts/run_searxng.sh
+├── main.py                 # python main.py shortcut
+└── pyproject.toml
 ```
 
 ---
 
-## Safety
+## 🛠️ Troubleshooting & FAQ
 
-Spidy uses a risk-based permission system:
+| Symptom | Fix |
+|---|---|
+| `Warning: llama.cpp server is not running` | Start it: `llama-server -m models/....gguf --port 8080`, check `curl localhost:8080/health`, set `SPIDY_BASE_URL` if custom port |
+| Empty model list | Put `.gguf` in `models/`, run `spidy models` |
+| `/websearch status` → refused | `./scripts/run_searxng.sh`, then `/websearch url http://localhost:8888` |
+| `/copy` does nothing | Install `wl-copy` (Wayland) or `xclip` (X11) |
+| Garbled theme | `/theme system` for transparent terminal, or try `tokyo-night` |
+| Agent writes to wrong folder | `/agent status`, then `/agent dir <correct-path>` |
+| `Ctrl+C` / `/stop` does nothing | Cancelling is handled by the app; check `Ctrl+X s`. Resize debug log: `~/.local/state/spidy/tui-debug.log` |
+| Image/video attachment rejected | Restart llama-server with `--mmproj models/mmproj-f16.gguf` if you downloaded the optional projector (vision disabled otherwise) |
+| Video attachment fails | Install ffmpeg: `sudo pacman -S ffmpeg`; PDF needs `sudo pacman -S poppler` |
+| `Ctrl+C` cancelled a turn but the reply looks odd | Cancelled partials are marked `stopped` and keep the stats line; resend or `/clear` |
+| Where is my data? | `spidy config` shows paths; sessions in platform data dir, attachments in `~/.local/share/spidy/attachments/<session_id>/`, server log in `~/.local/state/spidy/server.log` |
 
-| Risk Level | Examples | Behavior |
-|------------|----------|----------|
-| **CRITICAL** | `rm -rf`, `mkfs`, `shutdown` | Safety phrase confirmation required |
-| **HIGH** | System config changes | Confirmation prompt |
-| **MEDIUM** | File operations, app launching | Auto-executed |
-| **LOW** | Reading files, system info | No restrictions |
-
-All actions logged to `~/.spidy/audit.jsonl`.
-
----
-
-## Dependencies
-
-| Package | Purpose |
-|---------|---------|
-| `textual` | Terminal UI framework |
-| `ollama` | Local LLM client |
-| `openai` | OpenRouter API client |
-| `gtts` | Text-to-speech |
-| `faster-whisper` | Speech-to-text |
-| `sounddevice` | Audio playback |
-| `chromadb` | Vector database |
-| `pyyaml` | Configuration |
-| `psutil` | System monitoring |
-| `python-dotenv` | Environment variables |
+**Does it need internet?** No for chat/agent. Only web-search needs network (use local SearXNG to stay on LAN).
+**Does it send code anywhere?** No. Model = localhost HTTP. Search = your SearXNG URL.
+**GPU needed?** No. 4B Q4 runs on CPU. GPU (`-ngl 99` / CUDA/Metal builds) just speeds it up.
+**Which models work?** Any GGUF that `llama-server` serves (Gemma, Llama, Qwen, Mistral…).
 
 ---
 
-## Roadmap
+## 🗺️ Roadmap
 
-- [ ] Gemini / OpenAI / Anthropic provider support
-- [ ] Plugin system for custom skills
-- [ ] Web UI companion
-- [ ] Multi-machine sync
-- [ ] Voice cloning
-- [ ] Plugin marketplace
-- [ ] Docker deployment
-- [ ] System tray integration
+- [ ] Split `tui/app.py` into modules, batched streaming renders
+- [ ] Tests for parsers / sandbox / search fallbacks
+- [ ] `confirm_commands` approval UI, allowlisted `run_command`
+- [ ] Paginated history, token budget meter, stop-words config
+- [ ] MCP server + image attachments + multi-workspace
 
----
-
-## License
-
-MIT License — see [LICENSE](LICENSE) for details.
+Contributions welcome — open an issue, keep PRs <300 lines, no generated assets in `assets/` beyond the 7 + demo.
 
 ---
 
-<div align="center">
+## 🙏 Credits
 
-**Built with for the Linux community**
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) — local inference server
+- [OpenTUI](https://github.com/sst/opentui) — terminal UI framework
+- [SearXNG](https://github.com/searxng/searxng) — metasearch
+- [Jina Reader](https://jina.ai/reader/) — clean page extract
+- Google Gemma weights (user-supplied, see their license on Hugging Face)
 
-[Report Bug](https://github.com/ROMAABI/spidy-ai/issues) · [Request Feature](https://github.com/ROMAABI/spidy-ai/issues)
-
-</div>
+License: check repo root. Model weights follow their original licenses.

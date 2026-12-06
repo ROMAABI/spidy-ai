@@ -1,37 +1,29 @@
-# Secrets
-.env
-
-# Sisyphus work files
-.sisyphus/
-
-# Python
 __pycache__/
 *.pyc
 *.pyo
 *.egg-info/
-venv/
+.env
+sessions/*.db
+sessions/*.sqlite3
+models/*.gguf
+.DS_Store
+sample.db
+brag-output/
+searxng/settings.yml
+test_*.png
+test_*.svg
+real_snapshot.png
+real_snapshot.svg
+
+# Web frontend
+web/node_modules/
+web/dist/
+
+# OpenTUI client
+tui-ts/node_modules/
+
+# Python venv
 .venv/
 
-# Build artifacts
-dist/
-build/
-*.tar.gz
-*.egg
-
-# Memory / databases
-memory/
-spidy.db
-chroma/
-
-# Config overrides
-config.local.yaml
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
+# OpenTUI first-install stamp
+tui-ts/.deps-stamp
