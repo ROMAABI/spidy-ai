@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from config.settings import Settings
+from core.nim import chat_completions_url, is_nim_endpoint
 from utils import runlog
 
 _THOUGHT_PATTERN = re.compile(r"<\|channel>.*?<channel\|>", re.S)
@@ -102,6 +103,13 @@ class LlamaClient:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        api_key = getattr(self.settings, "api_key", "") or ""
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        return headers
+
     async def complete(
         self,
         prompt: str,
@@ -115,17 +123,26 @@ class LlamaClient:
             messages, no_thinking = _parse_gemma_prompt(prompt)
             if messages:
                 payload: dict[str, Any] = {
+                    "model": self.settings.model,
                     "messages": collapse_system_messages(messages),
                     "max_tokens": n_predict,
                     "temperature": temp,
                     "stream": False,
-                    "cache_prompt": False,
                 }
-                if no_thinking and _is_thinking_model(self.settings.model):
+                nim = is_nim_endpoint(self.settings.base_url)
+                if nim:
+                    # Nemotron reasons by default; a tiny title/research call
+                    # would otherwise spend its whole budget before answering.
+                    payload["reasoning"] = {"effort": "none"}
+                else:
+                    payload["cache_prompt"] = False
+                if not nim and no_thinking and _is_thinking_model(self.settings.model):
                     payload["chat_template_kwargs"] = {"enable_thinking": False}
                 async with httpx.AsyncClient(timeout=None) as client:
                     response = await client.post(
-                        f"{self.settings.base_url}/v1/chat/completions", json=payload
+                        chat_completions_url(self.settings.base_url),
+                        json=payload,
+                        headers=self._headers(),
                     )
                     response.raise_for_status()
                     data = response.json()
@@ -142,7 +159,11 @@ class LlamaClient:
             "stop": ["<end_of_turn>"],
         }
         async with httpx.AsyncClient(timeout=None) as client:
-            response = await client.post(f"{self.settings.base_url}/completion", json=payload)
+            response = await client.post(
+                f"{self.settings.base_url.rstrip('/')}/completion",
+                json=payload,
+                headers=self._headers(),
+            )
             response.raise_for_status()
             data = response.json()
         return _clean_output(data.get("content", "")).strip()
@@ -155,16 +176,20 @@ class LlamaClient:
         ``n_predict=1`` makes every later request reuse it.
         """
         if not _is_gemma_model(self.settings.model):
-            url = f"{self.settings.base_url}/v1/chat/completions"
+            url = chat_completions_url(self.settings.base_url)
             payload: dict[str, Any] = {
+                "model": self.settings.model,
                 "messages": messages,
                 "max_tokens": 1,
                 "temperature": 0.0,
                 "stream": False,
-                "cache_prompt": True,
             }
+            if is_nim_endpoint(self.settings.base_url):
+                payload["reasoning"] = {"effort": "none"}
+            else:
+                payload["cache_prompt"] = True
         else:
-            url = f"{self.settings.base_url}/completion"
+            url = f"{self.settings.base_url.rstrip('/')}/completion"
             payload = {
                 "prompt": _build_prompt(messages),
                 "n_predict": 1,
@@ -176,7 +201,7 @@ class LlamaClient:
         timeout = httpx.Timeout(connect=10.0, read=900.0, write=30.0, pool=10.0)
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(url, json=payload)
+                response = await client.post(url, json=payload, headers=self._headers())
                 return response.status_code < 400
         except Exception:  # noqa: BLE001 - warmup is best effort
             return False
@@ -228,8 +253,9 @@ class LlamaClient:
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(
                 "POST",
-                f"{self.settings.base_url}/completion",
+                f"{self.settings.base_url.rstrip('/')}/completion",
                 json=payload,
+                headers=self._headers(),
             ) as response:
                 response.raise_for_status()
                 async for line in response.aiter_lines():
@@ -295,19 +321,26 @@ class LlamaClient:
         repeat_penalty: float | None = None,
     ) -> AsyncIterator[str]:
         """Stream chat via /v1/chat/completions for non-Spidy models."""
+        nim = is_nim_endpoint(self.settings.base_url)
+        if nim:
+            # Crosshair's output budget; Nemotron reasoning can consume a few
+            # hundred tokens before the answer starts.
+            n_predict = max(n_predict, 2048)
         payload: dict[str, Any] = {
+            "model": self.settings.model,
             "messages": collapse_system_messages(messages),
             "max_tokens": n_predict,
             "temperature": temperature,
             "stream": True,
-            "cache_prompt": True,
-            **REPETITION_PARAMS,
         }
+        if not nim:
+            payload["cache_prompt"] = True
+            payload.update(REPETITION_PARAMS)
         if top_p is not None:
             payload["top_p"] = top_p
-        if repeat_penalty is not None:
+        if not nim and repeat_penalty is not None:
             payload["repeat_penalty"] = repeat_penalty
-        if _is_thinking_model(self.settings.model):
+        if not nim and _is_thinking_model(self.settings.model):
             payload["chat_template_kwargs"] = {"enable_thinking": False}
 
         last_timings: dict[str, Any] = {}
@@ -315,8 +348,9 @@ class LlamaClient:
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(
                 "POST",
-                f"{self.settings.base_url}/v1/chat/completions",
+                chat_completions_url(self.settings.base_url),
                 json=payload,
+                headers=self._headers(),
             ) as response:
                 response.raise_for_status()
                 async for line in response.aiter_lines():

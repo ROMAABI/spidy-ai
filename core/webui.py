@@ -280,9 +280,14 @@ class SpidyWebServer:
         from core.attachments import multimodal_messages
         from core.providers import NativeToolProvider
 
+        from core.nim import is_nim_endpoint
+
         messages = self.build_messages(session_id, context)
         has_images = any(item.get("attachments") for item in messages)
-        provider = NativeToolProvider(self.settings) if has_images else None
+        # Chat without images used to go through the local /completion path;
+        # NIM needs the OpenAI-compatible provider (correct URL + auth).
+        nim = is_nim_endpoint(self.settings.base_url)
+        provider = NativeToolProvider(self.settings) if (has_images or nim) else None
         started = time.monotonic()
         first_at: float | None = None
         text = ""
@@ -291,7 +296,12 @@ class SpidyWebServer:
         try:
             if provider is not None:
                 async for event in provider.stream(
-                    multimodal_messages(messages), [], max_tokens=400
+                    multimodal_messages(messages) if has_images else messages,
+                    [],
+                    max_tokens=2048 if nim else 400,
+                    temperature=(sampling or {}).get("temperature"),
+                    top_p=(sampling or {}).get("top_p"),
+                    repeat_penalty=None if nim else (sampling or {}).get("repeat_penalty"),
                 ):
                     if event.type == "text" and event.text:
                         if first_at is None:

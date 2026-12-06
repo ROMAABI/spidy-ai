@@ -52,9 +52,10 @@ async def test_non_gemma_complete_uses_chat_completions(monkeypatch: pytest.Monk
         async def __aexit__(self, *args: Any) -> None:
             pass
 
-        async def post(self, url: str, json: dict[str, Any]) -> httpx.Response:
+        async def post(self, url: str, json: dict[str, Any], **kwargs: Any) -> httpx.Response:
             captured["url"] = url
             captured["json"] = json
+            captured["headers"] = kwargs.get("headers", {})
             return httpx.Response(
                 200,
                 json={"choices": [{"message": {"content": "Who Is Abimanyu"}}]},
@@ -62,7 +63,7 @@ async def test_non_gemma_complete_uses_chat_completions(monkeypatch: pytest.Monk
             )
 
     monkeypatch.setattr("core.client.httpx.AsyncClient", FakeAsyncClient)
-    client = LlamaClient(Settings(model="Qwen3.5-9B-Q4_K_M"))
+    client = LlamaClient(Settings(base_url="http://127.0.0.1:8080", model="Qwen3.5-9B-Q4_K_M"))
     out = await client.complete(_title_prompt("who is abimanyu", "reply"), n_predict=16)
 
     assert out == "Who Is Abimanyu"
@@ -101,13 +102,14 @@ async def test_non_gemma_stream_chat_uses_chat_completions(monkeypatch: pytest.M
         async def __aexit__(self, *args: Any) -> None:
             pass
 
-        def stream(self, method: str, url: str, json: dict[str, Any]) -> FakeStreamCtx:
+        def stream(self, method: str, url: str, json: dict[str, Any], **kwargs: Any) -> FakeStreamCtx:
             captured["url"] = url
             captured["json"] = json
+            captured["headers"] = kwargs.get("headers", {})
             return FakeStreamCtx()
 
     monkeypatch.setattr("core.client.httpx.AsyncClient", FakeAsyncClient)
-    client = LlamaClient(Settings(model="Qwen3.5-9B-Q4_K_M"))
+    client = LlamaClient(Settings(base_url="http://127.0.0.1:8080", model="Qwen3.5-9B-Q4_K_M"))
     chunks: list[str] = []
     async for chunk in client.stream_chat(
         [{"role": "user", "content": "who is abimanyu"}], prefill=True
@@ -117,3 +119,104 @@ async def test_non_gemma_stream_chat_uses_chat_completions(monkeypatch: pytest.M
     assert "".join(chunks) == "Hello world"
     assert captured["url"].endswith("/v1/chat/completions")
     assert captured["json"]["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+@pytest.mark.asyncio
+async def test_nim_complete_uses_single_v1_and_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    class FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            pass
+
+        async def post(self, url: str, json: dict[str, Any], **kwargs: Any) -> httpx.Response:
+            captured["url"] = url
+            captured["json"] = json
+            captured["headers"] = kwargs.get("headers", {})
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "hello"}}]},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr("core.client.httpx.AsyncClient", FakeAsyncClient)
+    settings = Settings(
+        brain="nim",
+        model="nvidia/nemotron-3-ultra-550b-a55b",
+        api_key="test-key",
+    )
+    out = await LlamaClient(settings).complete(_title_prompt("hi", "reply"), n_predict=16)
+
+    assert out == "hello"
+    assert captured["url"] == "https://integrate.api.nvidia.com/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer test-key"
+    assert captured["json"]["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
+    assert captured["json"]["reasoning"] == {"effort": "none"}
+    assert "cache_prompt" not in captured["json"]
+    assert "repeat_penalty" not in captured["json"]
+
+
+@pytest.mark.asyncio
+async def test_nim_stream_chat_uses_single_v1_and_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    class FakeStreamResponse:
+        def raise_for_status(self) -> None:
+            pass
+
+        async def aiter_lines(self):
+            yield f"data: {json.dumps({'choices': [{'delta': {'content': 'Hi'}}]})}"
+            yield "data: [DONE]"
+
+        async def __aexit__(self, *args: Any) -> None:
+            pass
+
+    class FakeStreamCtx:
+        async def __aenter__(self) -> FakeStreamResponse:
+            return FakeStreamResponse()
+
+        async def __aexit__(self, *args: Any) -> None:
+            pass
+
+    class FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            pass
+
+        def stream(self, method: str, url: str, json: dict[str, Any], **kwargs: Any) -> FakeStreamCtx:
+            captured["url"] = url
+            captured["json"] = json
+            captured["headers"] = kwargs.get("headers", {})
+            return FakeStreamCtx()
+
+    monkeypatch.setattr("core.client.httpx.AsyncClient", FakeAsyncClient)
+    settings = Settings(
+        brain="nim",
+        model="nvidia/nemotron-3-ultra-550b-a55b",
+        api_key="test-key",
+    )
+    chunks = [
+        chunk
+        async for chunk in LlamaClient(settings).stream_chat(
+            [{"role": "user", "content": "hi"}], repeat_penalty=1.5
+        )
+    ]
+
+    assert "".join(chunks) == "Hi"
+    assert captured["url"] == "https://integrate.api.nvidia.com/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer test-key"
+    assert captured["json"]["model"] == "nvidia/nemotron-3-ultra-550b-a55b"
+    assert "cache_prompt" not in captured["json"]
+    assert captured["json"]["max_tokens"] >= 2048
+    assert "repeat_penalty" not in captured["json"]

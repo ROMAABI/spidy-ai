@@ -169,3 +169,49 @@ def test_explicit_local_brain_still_loads_legacy_endpoint(
     assert settings.brain == "local"
     assert settings.base_url == "http://127.0.0.1:8080"
     assert settings.model == "local-gguf"
+
+
+def test_chat_pump_uses_native_provider_for_nim(
+    crosshair_dir: Path, spidy_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from core import webui
+    from core.providers import NativeToolProvider, ProviderEvent
+    from sessions.store import SessionStore
+
+    monkeypatch.setenv("SPIDY_NVIDIA_API_KEY", "test-key")
+    monkeypatch.setattr("app.lifecycle.get_server_context_limit", lambda *_a, **_k: 32_768)
+
+    store = SessionStore(tmp_path / "sessions.sqlite3")
+    server = webui.SpidyWebServer(Settings(), port=0, store=store, dist=tmp_path)
+    monkeypatch.setattr(
+        server,
+        "build_messages",
+        lambda _sid, _ctx: [{"role": "user", "content": "hi"}],
+    )
+    monkeypatch.setattr(server, "queue_title", lambda *_a, **_k: None)
+
+    async def fake_native_stream(self, messages, tools, **_kwargs):
+        yield ProviderEvent("text", text="hello from nim")
+
+    async def fake_local_stream(*_args, **_kwargs):
+        raise AssertionError("the local /completion path must not be used for NIM")
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(NativeToolProvider, "stream", fake_native_stream)
+    monkeypatch.setattr(webui.LlamaClient, "stream_chat", fake_local_stream)
+
+    events: list[dict] = []
+
+    class Handler:
+        def emit(self, event: dict) -> None:
+            events.append(event)
+
+        def emit_done(self) -> None:
+            events.append({"type": "finished"})
+
+    asyncio.run(server._pump_chat(Handler(), "session-id"))
+
+    assert any(event.get("content") == "hello from nim" for event in events)
+    assert any(event.get("type") == "finished" for event in events)

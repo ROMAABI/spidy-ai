@@ -177,7 +177,7 @@ class NativeToolProvider:
             payload.update(REPETITION_PARAMS)
         if top_p is not None:
             payload["top_p"] = top_p
-        if repeat_penalty is not None:
+        if repeat_penalty is not None and not is_nim_endpoint(self.settings.base_url):
             payload["repeat_penalty"] = repeat_penalty
         if tools:
             payload["tools"] = tools
@@ -185,7 +185,9 @@ class NativeToolProvider:
         # Qwen3.5 thinks for minutes on CPU before emitting anything. The chat
         # template flag disables that thinking channel while still producing a
         # normal answer (and tool calls) in the content channel.
-        if "qwen3" in (self.settings.model or "").lower():
+        if not is_nim_endpoint(self.settings.base_url) and "qwen3" in (
+            self.settings.model or ""
+        ).lower():
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         return payload
 
