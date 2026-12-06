@@ -557,4 +557,4 @@ Contributions welcome — open an issue, keep PRs <300 lines, no generated asset
 - [Jina Reader](https://jina.ai/reader/) — clean page extract
 - Google Gemma weights (user-supplied, see their license on Hugging Face)
 
-License: check repo root. Model weights follow their original licenses.
+License: MIT — see [`LICENSE`](LICENSE). Model weights follow their original licenses.
