@@ -110,7 +110,7 @@ def test_native_tools_unsupported(monkeypatch) -> None:
 
 
 def test_router_falls_back_to_prompt() -> None:
-    settings = Settings(model="test", provider="auto")
+    settings = Settings(base_url="http://127.0.0.1:8080", model="test", provider="auto")
     router = ProviderRouter(settings)
 
     class Native:
@@ -214,7 +214,7 @@ def test_native_warmup_reports_failure_without_raising(monkeypatch) -> None:
 
 
 def test_router_warmup_falls_back_to_prompt_provider(monkeypatch) -> None:
-    settings = Settings(model="test", provider="auto")
+    settings = Settings(base_url="http://127.0.0.1:8080", model="test", provider="auto")
     router = ProviderRouter(settings)
     calls: list[str] = []
 

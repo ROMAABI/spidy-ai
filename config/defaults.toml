@@ -1,9 +1,13 @@
+[brain]
+# NVIDIA NIM — the same brain and model order Crosshair AI uses.
+provider = "nim"
+model = "nvidia/nemotron-3-ultra-550b-a55b"
+
 [server]
-base_url = "http://127.0.0.1:8080"
+base_url = "https://integrate.api.nvidia.com/v1"
 
 [model]
-name = "gemma-4-E4B-it-ultra-uncensored-heretic-Q4_K_M"
-temperature = 0.7
+temperature = 0.2
 
 [ui]
 title = "Spidy AI"

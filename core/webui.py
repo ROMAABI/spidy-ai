@@ -577,7 +577,10 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             active = self.spidy.agent.providers()["active"]
         except Exception:  # noqa: BLE001 - info must always answer
-            active = {"provider": "llama.cpp", "model": settings.model}
+            from core.nim import is_nim_endpoint
+
+            provider = "nvidia-nim" if is_nim_endpoint(settings.base_url) else "llama.cpp"
+            active = {"provider": provider, "model": settings.model}
         from core.attachments import capabilities
 
         caps = capabilities(settings.base_url)
@@ -600,11 +603,17 @@ class _Handler(BaseHTTPRequestHandler):
         }
 
     def _models(self) -> dict[str, Any]:
-        """Current, server-loaded and local GGUF models, de-duplicated by file."""
-        from core.provider_catalog import local_models
+        """Models of the active brain: NVIDIA NIM by default, local GGUFs otherwise."""
+        from core.provider_catalog import catalog
 
         settings = self.spidy.settings
-        return {"active": settings.model, "models": local_models(settings)}
+        payload = catalog(settings)
+        providers = payload["providers"]
+        models = next(
+            (item for item in providers if item["id"] == payload["active"]["provider"]),
+            providers[0],
+        )["models"]
+        return {"active": settings.model, "models": models}
 
     def _switch_model(self) -> None:
         try:

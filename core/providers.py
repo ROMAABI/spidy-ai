@@ -13,6 +13,7 @@ import httpx
 
 from config.settings import Settings
 from core.client import LlamaClient, REPETITION_PARAMS, collapse_system_messages
+from core.nim import chat_completions_url, is_nim_endpoint
 from core.tools import parse_tool_calls, strip_tool_calls
 from utils import runlog
 
@@ -168,11 +169,12 @@ class NativeToolProvider:
             "stream": stream,
             "temperature": self.settings.temperature if temperature is None else temperature,
             "max_tokens": max_tokens or getattr(self.settings, "agent_max_tokens", 4096),
-            # Reuse the server's prompt cache across steps/turns. llama.cpp
-            # ignores unknown OAI fields, so this is safe everywhere.
-            "cache_prompt": True,
-            **REPETITION_PARAMS,
         }
+        if not is_nim_endpoint(self.settings.base_url):
+            # NVIDIA NIM rejects llama.cpp-only sampling fields; local servers
+            # reuse the prompt cache across steps/turns when given these.
+            payload["cache_prompt"] = True
+            payload.update(REPETITION_PARAMS)
         if top_p is not None:
             payload["top_p"] = top_p
         if repeat_penalty is not None:
@@ -197,7 +199,7 @@ class NativeToolProvider:
             messages, tools, stream=False, temperature=0.0, max_tokens=1
         )
         timeout = httpx.Timeout(connect=10.0, read=900.0, write=30.0, pool=10.0)
-        url = f"{self.settings.base_url}/v1/chat/completions"
+        url = chat_completions_url(self.settings.base_url)
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.post(
@@ -222,7 +224,7 @@ class NativeToolProvider:
             top_p=top_p, repeat_penalty=repeat_penalty,
         )
         timeout = httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
-        url = f"{self.settings.base_url}/v1/chat/completions"
+        url = chat_completions_url(self.settings.base_url)
         accumulated: dict[int, dict[str, str]] = {}
         text_buffer: list[str] = []
         finish_reason = ""
@@ -548,6 +550,8 @@ class ProviderRouter:
             return False
         if warmed:
             return True
+        if is_nim_endpoint(self.settings.base_url):
+            return False
         # A server without native tool support can still cache the fallback
         # prompt, which is what the next request will actually send.
         self._native_supported = False
@@ -583,6 +587,9 @@ class ProviderRouter:
                 return
             except NativeToolsUnsupported:
                 if emitted:
+                    raise
+                if is_nim_endpoint(self.settings.base_url):
+                    # NIM has no /completion prompt fallback.
                     raise
                 self._native_supported = False
                 if self.mode == "native":

@@ -7,6 +7,15 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.nim import (
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_MODEL,
+    DEFAULT_TEMPERATURE,
+    NIM_BASE_URL,
+    is_nim_endpoint,
+    load_crosshair_config,
+    resolve_api_key,
+)
 from utils.paths import config_file
 
 
@@ -23,10 +32,12 @@ def _toml_value(value: Any) -> str:
 
 @dataclass
 class Settings:
-    base_url: str = "http://127.0.0.1:8080"
-    model: str = "gemma-4-E4B-it-ultra-uncensored-heretic-Q4_K_M"
-    temperature: float = 0.7
+    brain: str = "nim"  # nim | local (local is a legacy opt-in only)
+    base_url: str = NIM_BASE_URL
+    model: str = DEFAULT_MODEL
+    temperature: float = DEFAULT_TEMPERATURE
     api_key: str = ""
+    _api_key_from_crosshair: bool = field(default=False, repr=False, compare=False)
     title: str = "Spidy AI"
     username: str = ""
     theme: str = "opencode"
@@ -37,7 +48,7 @@ class Settings:
     workspace_dir: str = "."
     agent_max_steps: int = 10
     agent_confirm_commands: bool = False
-    agent_max_tokens: int = 4096
+    agent_max_tokens: int = DEFAULT_MAX_TOKENS
     agent_parallel_tools: int = 4
     agent_tool_timeout: int = 180
     provider: str = "auto"  # auto | native | prompt
@@ -57,54 +68,84 @@ class Settings:
     def load(cls) -> "Settings":
         settings = cls()
         path = config_file()
+        data: dict[str, Any] = {}
         if path.exists():
             data = tomllib.loads(path.read_text())
-            settings.base_url = data.get("server", {}).get("base_url", settings.base_url)
-            settings.api_key = data.get("server", {}).get("api_key", settings.api_key)
-            settings.model = data.get("model", {}).get("name", settings.model)
+
+        settings.brain = str(data.get("brain", {}).get("provider", settings.brain)).lower()
+        settings.title = data.get("ui", {}).get("title", settings.title)
+        settings.username = data.get("ui", {}).get("name", settings.username)
+        settings.theme = data.get("ui", {}).get("theme", settings.theme)
+        settings.searxng_url = data.get("search", {}).get("searxng_url", settings.searxng_url)
+        settings.searxng_deep_read = data.get("search", {}).get("deep_read", settings.searxng_deep_read)
+        settings.search_region = data.get("search", {}).get("region", settings.search_region)
+
+        agent = data.get("agent", {})
+        settings.agent_mode = agent.get("enabled", settings.agent_mode)
+        settings.workspace_dir = agent.get("workspace_dir", settings.workspace_dir)
+        settings.agent_max_steps = agent.get("max_steps", settings.agent_max_steps)
+        settings.agent_confirm_commands = agent.get("confirm_commands", settings.agent_confirm_commands)
+        settings.agent_max_tokens = agent.get("max_tokens", settings.agent_max_tokens)
+        settings.agent_parallel_tools = agent.get("parallel_tools", settings.agent_parallel_tools)
+        settings.agent_tool_timeout = agent.get("tool_timeout", settings.agent_tool_timeout)
+        settings.provider = agent.get("provider", settings.provider)
+        settings.agent_warmup = agent.get("warmup", settings.agent_warmup)
+        settings.context_limit = agent.get("context_limit", settings.context_limit)
+        settings.compact_threshold = agent.get("compact_threshold", settings.compact_threshold)
+        settings.compact_keep_tokens = agent.get("compact_keep_tokens", settings.compact_keep_tokens)
+
+        permissions = data.get("permissions", {})
+        settings.permission_mode = permissions.get("mode", settings.permission_mode)
+        rules = permissions.get("rules", settings.permission_rules)
+        if isinstance(rules, list):
+            settings.permission_rules = [str(rule) for rule in rules]
+
+        mcp = data.get("mcp", {})
+        settings.mcp_enabled = mcp.get("enabled", settings.mcp_enabled)
+        settings.mcp_config = mcp.get("config", settings.mcp_config)
+        settings.lsp_enabled = data.get("lsp", {}).get("enabled", settings.lsp_enabled)
+        skills = data.get("skills", {})
+        settings.skills_enabled = skills.get("enabled", settings.skills_enabled)
+        skill_dirs = skills.get("dirs", settings.skills_dirs)
+        if isinstance(skill_dirs, list):
+            settings.skills_dirs = [str(item) for item in skill_dirs]
+
+        env_base = os.getenv("SPIDY_BASE_URL")
+        env_brain = os.getenv("SPIDY_BRAIN")
+        if env_brain:
+            settings.brain = env_brain.strip().lower()
+        if env_base and not is_nim_endpoint(env_base):
+            # An explicit endpoint means the caller (or a test) owns the brain.
+            settings.brain = "local"
+
+        if settings.brain != "nim":
+            settings.brain = "local"
+            settings.base_url = (
+                env_base or data.get("server", {}).get("base_url") or settings.base_url
+            ).rstrip("/")
+            settings.model = str(data.get("model", {}).get("name") or settings.model)
             settings.temperature = data.get("model", {}).get("temperature", settings.temperature)
-            settings.title = data.get("ui", {}).get("title", settings.title)
-            settings.username = data.get("ui", {}).get("name", settings.username)
-            settings.theme = data.get("ui", {}).get("theme", settings.theme)
-            settings.searxng_url = data.get("search", {}).get("searxng_url", settings.searxng_url)
-            settings.searxng_deep_read = data.get("search", {}).get("deep_read", settings.searxng_deep_read)
-            settings.search_region = data.get("search", {}).get("region", settings.search_region)
+            settings.api_key = str(data.get("server", {}).get("api_key") or "")
+        else:
+            crosshair = load_crosshair_config()
+            settings.base_url = NIM_BASE_URL
+            settings.model = str(
+                data.get("brain", {}).get("model") or crosshair.model_order[0]
+            )
+            settings.temperature = crosshair.temperature
+            settings.agent_max_tokens = crosshair.max_output_tokens
+            explicit_key = (
+                os.getenv("SPIDY_NVIDIA_API_KEY")
+                or os.getenv("NVIDIA_API_KEY")
+                or os.getenv("SPIDY_API_KEY")
+                or str(data.get("server", {}).get("api_key") or "")
+            ).strip()
+            if explicit_key:
+                settings.api_key = explicit_key
+            else:
+                settings.api_key = resolve_api_key(crosshair)
+                settings._api_key_from_crosshair = bool(settings.api_key)
 
-            agent = data.get("agent", {})
-            settings.agent_mode = agent.get("enabled", settings.agent_mode)
-            settings.workspace_dir = agent.get("workspace_dir", settings.workspace_dir)
-            settings.agent_max_steps = agent.get("max_steps", settings.agent_max_steps)
-            settings.agent_confirm_commands = agent.get("confirm_commands", settings.agent_confirm_commands)
-            settings.agent_max_tokens = agent.get("max_tokens", settings.agent_max_tokens)
-            settings.agent_parallel_tools = agent.get("parallel_tools", settings.agent_parallel_tools)
-            settings.agent_tool_timeout = agent.get("tool_timeout", settings.agent_tool_timeout)
-            settings.provider = agent.get("provider", settings.provider)
-            settings.agent_warmup = agent.get("warmup", settings.agent_warmup)
-            settings.context_limit = agent.get("context_limit", settings.context_limit)
-            settings.compact_threshold = agent.get("compact_threshold", settings.compact_threshold)
-            settings.compact_keep_tokens = agent.get("compact_keep_tokens", settings.compact_keep_tokens)
-
-            permissions = data.get("permissions", {})
-            settings.permission_mode = permissions.get("mode", settings.permission_mode)
-            rules = permissions.get("rules", settings.permission_rules)
-            if isinstance(rules, list):
-                settings.permission_rules = [str(rule) for rule in rules]
-
-            mcp = data.get("mcp", {})
-            settings.mcp_enabled = mcp.get("enabled", settings.mcp_enabled)
-            settings.mcp_config = mcp.get("config", settings.mcp_config)
-
-            lsp = data.get("lsp", {})
-            settings.lsp_enabled = lsp.get("enabled", settings.lsp_enabled)
-
-            skills = data.get("skills", {})
-            settings.skills_enabled = skills.get("enabled", settings.skills_enabled)
-            skill_dirs = skills.get("dirs", settings.skills_dirs)
-            if isinstance(skill_dirs, list):
-                settings.skills_dirs = [str(item) for item in skill_dirs]
-
-        settings.base_url = os.getenv("SPIDY_BASE_URL", settings.base_url).rstrip("/")
-        settings.api_key = os.getenv("SPIDY_API_KEY", settings.api_key)
         settings.searxng_url = os.getenv("SEARXNG_URL", settings.searxng_url).rstrip("/")
         settings.search_region = os.getenv("SPIDY_REGION", settings.search_region)
         env_agent = os.getenv("SPIDY_AGENT_MODE")
@@ -129,8 +170,8 @@ class Settings:
         env_model = os.getenv("SPIDY_MODEL")
         if env_model:
             settings.model = env_model
-        else:
-            # Auto-detect currently loaded model from live server.
+        elif settings.brain == "local":
+            # Legacy local mode only: auto-detect the loaded GGUF model.
             try:
                 from app.lifecycle import get_loaded_model
 
@@ -143,7 +184,11 @@ class Settings:
         return settings
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data.pop("_api_key_from_crosshair", None)
+        if data.get("api_key"):
+            data["api_key"] = "••••••"
+        return data
 
     def save_model(self, new_model: str) -> None:
         self.model = new_model
@@ -153,6 +198,7 @@ class Settings:
         """Switch provider endpoint and model in one write."""
         self.base_url = (base_url or self.base_url).rstrip("/")
         self.model = model or self.model
+        self.brain = "nim" if is_nim_endpoint(self.base_url) else "local"
         self.save_config()
 
     def save_theme(self, new_theme: str) -> None:
@@ -216,9 +262,14 @@ class Settings:
     def _config_values(self) -> dict[str, dict[str, Any]]:
         """Return the sections this class owns, keyed by TOML table name."""
         return {
+            "brain": {
+                "provider": self.brain,
+                "model": self.model if self.brain == "nim" else "",
+            },
             "server": {
                 "base_url": self.base_url,
-                "api_key": self.api_key,
+                # A key borrowed from Crosshair AI stays in the keyring.
+                "api_key": "" if self._api_key_from_crosshair else self.api_key,
             },
             "model": {
                 "name": self.model,

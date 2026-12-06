@@ -14,7 +14,10 @@ from typing import Any
 
 import httpx
 
+from core.nim import available_models, is_nim_endpoint
+
 LOCAL_PROVIDER_ID = "llama.cpp"
+NIM_PROVIDER_ID = "nvidia-nim"
 _PROBE_TIMEOUT = 1.5
 
 
@@ -111,9 +114,26 @@ def _probe_models(base_url: str) -> list[str]:
 
 
 def catalog(settings: Any) -> dict[str, Any]:
-    """Providers with their models; the local llama.cpp server always comes first."""
-    providers: list[dict[str, Any]] = [
-        {
+    """Providers with their models; NVIDIA NIM is the brain by default."""
+    if is_nim_endpoint(settings.base_url):
+        names = available_models()
+        if settings.model and settings.model not in names:
+            names.insert(0, settings.model)
+        primary: dict[str, Any] = {
+            "id": NIM_PROVIDER_ID,
+            "name": "NVIDIA NIM (Crosshair AI)",
+            "kind": "openai",
+            "base_url": settings.base_url,
+            "is_default": True,
+            "default_model": settings.model,
+            "models": [
+                {"name": name, "source": "nim", "active": name == settings.model}
+                for name in names
+            ],
+        }
+        default_id = NIM_PROVIDER_ID
+    else:
+        primary = {
             "id": LOCAL_PROVIDER_ID,
             "name": "llama.cpp (local)",
             "kind": "local",
@@ -122,7 +142,8 @@ def catalog(settings: Any) -> dict[str, Any]:
             "default_model": settings.model,
             "models": local_models(settings),
         }
-    ]
+        default_id = LOCAL_PROVIDER_ID
+    providers: list[dict[str, Any]] = [primary]
 
     for extra in _env_providers():
         names = extra["models"] or _probe_models(extra["base_url"])
@@ -150,7 +171,7 @@ def catalog(settings: Any) -> dict[str, Any]:
         providers[0],
     )
     return {
-        "default": LOCAL_PROVIDER_ID,
+        "default": default_id,
         "active": {"provider": active["id"], "model": settings.model},
         "providers": providers,
     }

@@ -36,7 +36,9 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assets.mkdir()
     (assets / "app.js").write_text("console.log('spidy')", encoding="utf-8")
 
-    server = webui.SpidyWebServer(Settings(), port=0, store=store, dist=dist)
+    # The tests exercise the legacy local endpoint; NIM is the product default.
+    settings = Settings(base_url="http://127.0.0.1:8080", model="local-test-model")
+    server = webui.SpidyWebServer(settings, port=0, store=store, dist=dist)
     base = server.start()
     try:
         yield server, base, store
@@ -73,7 +75,7 @@ def test_pairing_is_required_and_single_use(web) -> None:
         assert client.get("/").status_code == 200
         info = client.get("/api/info").json()
         assert info["app"] == "spidy"
-        assert info["model"] == Settings().model
+        assert info["model"] == server.settings.model
 
         # Pairing links work once.
         assert client.get(pair_url).status_code == 403

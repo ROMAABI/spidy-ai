@@ -14,6 +14,7 @@ from rich.console import Console
 
 from app.lifecycle import server_is_healthy, stop_llama_server
 from config.settings import Settings
+from core.nim import is_nim_endpoint
 from sessions.store import SessionStore
 from utils.paths import server_log_path
 
@@ -27,6 +28,9 @@ def _ensure_server(base_url: str) -> bool:
     A service that exits immediately (for example because its GGUF file is
     missing) must not cost a full minute of polling on every launch.
     """
+    if is_nim_endpoint(base_url):
+        # The brain is a hosted NVIDIA NIM endpoint, not a local llama server.
+        return True
     if server_is_healthy(base_url):
         return True
     try:
@@ -222,7 +226,7 @@ def main(
             "Check [/yellow][cyan]systemctl --user status gemma-llama-server[/cyan] "
             "[yellow](and that models/*.gguf exists).[/yellow]"
         )
-    elif not was_running:
+    elif not was_running and not is_nim_endpoint(settings.base_url):
         # Only stop what this process started; a pre-existing llama.cpp server
         # (or one owned by another tool) stays up after the TUI exits.
         atexit.register(stop_llama_server)
@@ -282,31 +286,35 @@ def config() -> None:
     console.print_json(data=settings.as_dict())
 
 
+def _active_provider(settings: Settings) -> dict:
+    from core.provider_catalog import catalog
+
+    payload = catalog(settings)
+    return next(
+        (item for item in payload["providers"] if item["id"] == payload["active"]["provider"]),
+        payload["providers"][0],
+    )
+
+
 def _display_models(settings: Settings) -> None:
     from rich.table import Table
-    from models.registry import get_available_models
 
-    available = get_available_models()
-    table = Table(title="Spidy Models", show_header=True, header_style="bold magenta")
+    provider = _active_provider(settings)
+    table = Table(
+        title=f"Spidy Models — {provider['name']}",
+        show_header=True,
+        header_style="bold magenta",
+    )
     table.add_column("Status", style="bold", width=12)
     table.add_column("Model Name", style="cyan")
-    table.add_column("File / Description", style="dim")
+    table.add_column("Source", style="dim")
 
-    # De-duplicate entries that point to the same model file
-    seen_files = set()
-    for name, profile in available.items():
-        file_key = profile.filename or name
-        if file_key in seen_files:
-            continue
-        seen_files.add(file_key)
-
-        is_active = (
-            name == settings.model
-            or profile.filename == settings.model
-            or (profile.filename and settings.model in (name, profile.filename))
+    for entry in provider["models"]:
+        name = str(entry["name"])
+        status = (
+            "[green]● Active[/green]" if name == settings.model else "[dim]○ Available[/dim]"
         )
-        status = "[green]● Active[/green]" if is_active else "[dim]○ Available[/dim]"
-        table.add_row(status, name, profile.filename or profile.description or "alias")
+        table.add_row(status, name, str(entry.get("source") or ""))
 
     console.print(table)
     console.print(
@@ -316,25 +324,14 @@ def _display_models(settings: Settings) -> None:
 
 
 def _switch_model(name: str) -> None:
-    from models.registry import get_available_models
-
     settings = Settings.load()
-    available = get_available_models()
-
-    target_name = name
-    matched_profile = None
-    for k, profile in available.items():
-        if k.lower() == name.lower() or (profile.filename and profile.filename.lower() == name.lower()):
-            target_name = profile.name
-            matched_profile = profile
-            break
+    names = [str(entry["name"]) for entry in _active_provider(settings)["models"]]
+    target_name = next((item for item in names if item.lower() == name.lower()), name)
 
     settings.save_model(target_name)
     console.print(f"[bold green]✓[/bold green] Active model switched to: [bold cyan]{target_name}[/bold cyan]")
-    if matched_profile and matched_profile.filename:
-        console.print(f"[dim]  Model file: models/{matched_profile.filename}[/dim]")
-    elif not matched_profile:
-        console.print(f"[yellow]  Notice: '{name}' is not in models/ directory. Saved as custom model name.[/yellow]")
+    if target_name not in names:
+        console.print(f"[yellow]  Notice: '{name}' is not in the model list. Saved as a custom model name.[/yellow]")
 
 
 @app.command()

@@ -119,6 +119,8 @@ def test_does_not_stop_a_pre_existing_llama_server(monkeypatch: pytest.MonkeyPat
 
 
 def test_stops_the_llama_server_it_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SPIDY_BRAIN", "local")
+    monkeypatch.setenv("SPIDY_BASE_URL", "http://127.0.0.1:8080")
     registered: list[object] = []
     monkeypatch.setattr(atexit, "register", lambda fn, *a, **k: registered.append(fn))
     monkeypatch.setattr(cli, "server_is_healthy", lambda _url: False)

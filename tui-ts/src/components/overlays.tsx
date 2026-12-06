@@ -48,15 +48,16 @@ const SOURCE_LABEL: Record<string, string> = {
   loaded: "server",
   local: "local",
   remote: "remote",
+  nim: "NVIDIA",
 }
 
 function fallbackProvider(models: ModelList | null): Provider | null {
   if (!models) return null
   return {
-    id: "llama.cpp",
-    name: "llama.cpp (local)",
-    kind: "local",
-    base_url: "",
+    id: "nvidia-nim",
+    name: "NVIDIA NIM (Crosshair AI)",
+    kind: "openai",
+    base_url: "https://integrate.api.nvidia.com/v1",
     is_default: true,
     default_model: models.active,
     models: models.models,

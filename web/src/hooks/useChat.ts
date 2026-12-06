@@ -171,7 +171,7 @@ export function useChat() {
           ...prev,
           contextMax: info.context_max,
           temperature: info.temperature,
-          provider: "llama.cpp",
+          provider: info.provider || "nvidia-nim",
         }));
       } catch {
         // The API probe succeeded but the store is unreachable; stay local.
@@ -661,7 +661,7 @@ export function useChat() {
   // Derive live context usage (and the last reply's timing) from the active
   // session, so switching chats never shows a stale "0 tokens / 0.0s".
   const sessionMetrics = useMemo<Metrics>(() => {
-    const provider = server ? "llama.cpp" : hasLiveBackend ? "llama.cpp" : "mock";
+    const provider = server?.provider || (hasLiveBackend ? "nvidia-nim" : "mock");
     const contextUsed = activeSession.messages.reduce(
       (sum, message) => sum + estimateTokens(message.content),
       0,
