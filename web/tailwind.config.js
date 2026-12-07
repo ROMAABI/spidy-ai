@@ -4,10 +4,10 @@ export default {
   theme: {
     extend: {
       colors: {
-        bg: "#121212",
-        panel: "#181818",
-        card: "#1a1a1a",
-        line: "#2a2a2a",
+        bg: "#0a0a0e",
+        panel: "#101016",
+        card: "#13131b",
+        line: "#24232e",
         text: "#e5e7eb",
         dim: "#9ca3af",
         muted: "#6b7280",

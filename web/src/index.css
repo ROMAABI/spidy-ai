@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 :root {
-  --accent: 34 211 238;
+  --accent: 244 63 94;
   color-scheme: dark;
 }
 
@@ -20,6 +20,36 @@ body {
     rgb(var(--accent) / 0.05),
     transparent 60%
   );
+}
+
+/* Deep dark canvas with the design's crimson/indigo ambient glow. */
+.ambient-canvas {
+  background:
+    radial-gradient(
+      ellipse 52% 38% at 50% 47%,
+      rgba(168, 38, 185, 0.085) 0%,
+      rgba(79, 70, 229, 0.055) 45%,
+      rgba(10, 10, 14, 0) 78%
+    ),
+    #0a0a0e;
+}
+
+@keyframes onlinePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 8px rgba(52, 211, 153, 0.65);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+    box-shadow: 0 0 2px rgba(52, 211, 153, 0.2);
+  }
+}
+
+.live-dot {
+  animation: onlinePulse 2.6s ease-in-out infinite;
 }
 
 * {

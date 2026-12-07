@@ -6,6 +6,7 @@ import { Composer } from "./components/Composer";
 import { useChat } from "./hooks/useChat";
 import { useClock } from "./hooks/useClock";
 import { useConnection } from "./hooks/useConnection";
+import { SpidyStatusLine, SpidyWordmark } from "./components/SpidyWordmark";
 
 export default function App() {
   const chat = useChat();
@@ -60,10 +61,14 @@ export default function App() {
 
   if (chat.booting) {
     return (
-      <div className="grid h-full w-full place-items-center">
-        <div className="flex items-center gap-2.5 text-[12px] text-muted">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
-          Connecting to Spidy…
+      <div className="ambient-canvas grid h-full w-full place-items-center">
+        <div className="flex w-full max-w-[460px] flex-col items-center">
+          <SpidyWordmark className="w-full" />
+          <SpidyStatusLine className="mt-7" />
+          <div className="mt-4 flex items-center gap-2.5 text-[12px] text-muted">
+            <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            Connecting to Spidy…
+          </div>
         </div>
       </div>
     );

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, MessageSquare, Sparkles } from "lucide-react";
+import { ArrowDown, MessageSquare } from "lucide-react";
 import { cn } from "../lib/cn";
 import { shortSessionId, timeAgo } from "../lib/format";
 import { WELCOME_SUGGESTIONS } from "../data/seed";
 import type { Session } from "../types";
 import { MessageCard } from "./MessageCard";
+import { SpidyStatusLine, SpidyWordmark } from "./SpidyWordmark";
 
 interface ChatFeedProps {
   session: Session;
@@ -61,12 +62,10 @@ export function ChatFeed({ session, streaming, streamingId, onSend }: ChatFeedPr
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4 sm:py-4"
       >
         {session.messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-10 text-center">
-            <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-accent/25 bg-accent/10 text-accent shadow-glow">
-              <Sparkles className="h-5 w-5" />
-            </span>
-            <h3 className="text-lg font-semibold text-text">What are we building today?</h3>
-            <p className="mt-1 max-w-sm text-[13px] leading-6 text-muted">
+          <div className="ambient-canvas mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-10 text-center">
+            <SpidyWordmark className="w-full max-w-[460px]" />
+            <SpidyStatusLine className="mt-7 sm:mt-8" />
+            <p className="mt-4 max-w-sm text-[13px] leading-6 text-muted">
               Ask anything, or start with one of these. Type{" "}
               <span className="font-mono text-dim">/</span> for commands.
             </p>
