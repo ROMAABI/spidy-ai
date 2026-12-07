@@ -47,7 +47,7 @@ class Settings:
     searxng_deep_read: bool = True
     search_region: str = "India"
     agent_mode: bool = True
-    workspace_dir: str = "."
+    workspace_dir: str = "~"
     agent_max_steps: int = 10
     agent_confirm_commands: bool = False
     agent_max_tokens: int = DEFAULT_MAX_TOKENS

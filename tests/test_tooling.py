@@ -216,3 +216,20 @@ def test_grep_does_not_follow_symlinks_outside_workspace(
         link.unlink(missing_ok=True)
         secret.unlink(missing_ok=True)
         outside.rmdir()
+
+
+def test_home_workspace_expands_tilde() -> None:
+    from pathlib import Path
+    from core.tooling.types import ToolContext
+
+    ctx = ToolContext(root="~")
+    assert ctx.root == Path.home().resolve()
+    assert ctx.resolve("~/spidy/README.md") == Path.home() / "spidy" / "README.md"
+
+
+def test_credential_paths_are_blocked_in_home_workspace() -> None:
+    import pytest
+    from core.tooling.types import ToolContext
+
+    with pytest.raises(ValueError, match="credential"):
+        ToolContext(root="~").resolve("~/.ssh/id_ed25519")

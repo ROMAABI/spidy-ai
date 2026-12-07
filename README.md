@@ -68,7 +68,7 @@ Switch anytime: `/theme cyberpunk`
   - Browser: `browser_tabs` · `browser_navigate` · `browser_snapshot` · `browser_click` · `browser_type` · `browser_press_key` · `browser_find` · `browser_evaluate` · `browser_screenshot` (Playwright MCP bridge)
   - Your Firefox/Zen tabs: `zen_tabs` (Firefox DevTools Protocol on port 6000; enable via `devtools.chrome.enabled` + Browser Toolbox)
   - Desktop: `gui_key` · `gui_type` · `gui_mouse` · `gui_click` · `gui_screenshot` · `window_list` · `window_focus` · `window_close` · `process_list` · `process_signal` · `system_info`
-  - Sandboxed to `workspace_dir` (default `.`), path-escape blocked
+  - Sandboxed to `workspace_dir` (default `~` — your home), path-escape blocked; credential dirs (`.ssh`, `.secrets`, …) are denied
 - **🖼 Attachments** — images/videos/PDF/text/code via `/attach`, `Ctrl+O` picker, drag-style paste, or `Ctrl+V` clipboard image/text; multimodal handled by the NVIDIA NIM VLM when available
 - **🔍 Web Search RAG** — query rewrite from chat history, intent routing, entity relevance gate, local SearXNG → public fallback → DuckDuckGo, retailer pages for availability, Jina Reader / direct fetch deep-read → grounded answer with sources
 - **🛑 Cancellation** — `Ctrl+C`, `/stop`, or `Ctrl+X s` cancels the active turn; queued messages continue
@@ -380,7 +380,7 @@ Trigger: `/mode agent`, `/agent on`, or just ask something code-ish.
 > /agent dir ~/projects/myapp
 ```
 
-Safety: paths are resolved against workspace root — `../../etc` escapes are rejected. `run_command` refuses a denylist (`rm -rf /`, `mkfs`, fork bombs…) and times out. For untrusted repos, review diffs (`git diff`) before `/exit`.
+Safety: paths are resolved against workspace root (home by default) — `../..` above it is rejected, and credential dirs (`.ssh`, `.secrets`, `.gnupg`, `.aws`) are blocked. `run_command` refuses a denylist (`rm -rf /`, `mkfs`, fork bombs…) and times out. For untrusted repos, review diffs (`git diff`) before `/exit`.
 
 ---
 
@@ -436,7 +436,7 @@ region = "India"          # added to price/latest/best queries
 
 [agent]
 enabled = true
-workspace_dir = "."
+workspace_dir = "~"
 max_steps = 10
 confirm_commands = false
 ```

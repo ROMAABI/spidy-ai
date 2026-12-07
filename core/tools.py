@@ -52,7 +52,7 @@ class WorkspaceTools:
 
     def __init__(self, workspace_dir: str | Path = ".", root_dir: str | Path | None = None) -> None:
         target = root_dir if root_dir is not None else workspace_dir
-        self.root = Path(target).resolve()
+        self.root = Path(target).expanduser().resolve()
 
     @property
     def _context(self) -> ToolContext:

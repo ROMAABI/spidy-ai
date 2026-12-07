@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+# Never expose credentials, even when the workspace is the whole home directory.
+_SENSITIVE_PARTS = frozenset({".ssh", ".secrets", ".gnupg", ".aws", ".kube", ".docker"})
+
 
 @dataclass
 class ToolResult:
@@ -47,7 +50,7 @@ class ToolContext:
     extras: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        self.root = Path(self.root).resolve()
+        self.root = Path(self.root).expanduser().resolve()
 
     def resolve(self, path: str | None, *, must_exist: bool = False) -> Path:
         """Resolve a workspace-relative path and reject escapes.
@@ -65,6 +68,10 @@ class ToolContext:
         candidate = Path(raw)
         target = candidate if candidate.is_absolute() else self.root / candidate
         target = target.resolve()
+        if any(part in _SENSITIVE_PARTS for part in target.parts):
+            raise ValueError(
+                "Access denied: credential/secret paths are blocked even in home workspace"
+            )
         if target != self.root and not target.is_relative_to(self.root):
             raise ValueError(
                 f"Access denied: '{raw}' escapes workspace '{self.root}'. "
