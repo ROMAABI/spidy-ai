@@ -43,6 +43,19 @@ PROCESS_NAMES = {
 _URL_RE = re.compile(r"https?://[^\s]+", re.I)
 _OPEN_RE = re.compile(r"^(?:open|launch|start)\s+(.+)$", re.I)
 _YOUTUBE_RE = re.compile(r"^(?:play|watch)\s+(.+?)\s+(?:on|in)\s+youtube$", re.I)
+_FULLWIDTH_PLAY_RE = re.compile(
+    r"^(?:play|watch)\s+(.+?)"
+    r"(?:\s+(?:on|in)\s+(?:youtube|yt))?"
+    r"\s+(?:video\s+)?(?:in\s+)?"
+    r"(?:full[\s-]*(?:width|screen)|maximi[sz]ed?)\s*$",
+    re.I,
+)
+_FULLWIDTH_ONLY_RE = re.compile(
+    r"^(?:(?:make|put|set|go)\s+(?:it\s+)?(?:in\s+)?)?"
+    r"(?:full[\s-]*(?:width|screen)"
+    r"|maximi[sz]e(?:\s+(?:the\s+)?(?:video|window|browser))?)$",
+    re.I,
+)
 _CLOSE_RE = re.compile(r"^(?:close|kill|quit)\s+(.+)$", re.I)
 _VOLUME_RE = re.compile(r"^(?:(?:volume|sound)\s+)?(up|down|mute|unmute)$", re.I)
 _BRIGHT_RE = re.compile(r"^brightness\s+(up|down)$", re.I)
@@ -72,6 +85,30 @@ def match_fast_command(text: str) -> FastCommand | None:
     raw = (text or "").strip()
     if not raw:
         return None
+
+    fullwidth = _FULLWIDTH_PLAY_RE.match(raw)
+    if fullwidth:
+        query = fullwidth.group(1).strip()
+        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_fullwidth.py"
+        is_fullscreen = bool(re.search(r"full[\s-]*screen", raw, re.I))
+        flag = " --fullscreen" if is_fullscreen else ""
+        label = "Playing fullscreen" if is_fullscreen else "Playing fullwidth"
+        return FastCommand(
+            shell=f"setsid {str(script)!r}{flag} {shlex.quote(query + ' on youtube')} >/dev/null 2>&1 &",
+            label=f"{label}: {query}",
+            wait=False,
+        )
+
+    if _FULLWIDTH_ONLY_RE.match(raw):
+        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_fullwidth.py"
+        is_fullscreen = bool(re.search(r"full[\s-]*screen", raw, re.I))
+        flag = " --fullscreen" if is_fullscreen else " --only"
+        label = "Fullscreen" if is_fullscreen else "Fullwidth"
+        return FastCommand(
+            shell=f"setsid {str(script)!r}{flag} >/dev/null 2>&1 &",
+            label=f"{label} (current video)",
+            wait=False,
+        )
 
     yt = _YOUTUBE_RE.match(raw)
     if yt:

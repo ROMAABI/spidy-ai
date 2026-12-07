@@ -19,6 +19,11 @@ from core.fast import FastCommand, match_fast_command, run_fast_command
         ("lock screen", "Screen locked"),
         ("play", "play"),
         ("play asta edit in youtube", "Playing in Chromium: asta edit"),
+        ("play dracula fullwidth", "Playing fullwidth: dracula"),
+        ("play dracula on youtube fullwidth", "Playing fullwidth: dracula"),
+        ("play dracula fullscreen", "Playing fullscreen: dracula"),
+        ("fullwidth", "Fullwidth (current video)"),
+        ("make it full screen", "Fullscreen (current video)"),
     ],
 )
 def test_fast_commands_match(message: str, label: str) -> None:
@@ -35,6 +40,25 @@ def test_media_command_uses_chromium_bridge() -> None:
     assert "xdg-open" not in command.shell
     assert match_fast_command("play lo-fi on spotify") is not None
     assert match_fast_command("play ottam song") is not None
+
+
+def test_fullwidth_command_uses_fullwidth_script() -> None:
+    command = match_fast_command("play dracula fullwidth")
+    assert command is not None
+    assert "spidy_chromium_fullwidth.py" in command.shell
+    assert "dracula" in command.shell
+    assert "--fullscreen" not in command.shell
+
+    fullscreen = match_fast_command("play dracula fullscreen")
+    assert fullscreen is not None
+    assert "--fullscreen" in fullscreen.shell
+
+    only = match_fast_command("make it fullwidth")
+    assert only is not None
+    assert "--only" in only.shell
+
+    # Plain playback must keep using the original light bridge script.
+    assert "spidy_chromium_play.py" in match_fast_command("play ottam song").shell
 
 
 def test_normal_task_falls_through_to_agent() -> None:
