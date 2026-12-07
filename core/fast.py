@@ -75,13 +75,24 @@ def match_fast_command(text: str) -> FastCommand | None:
     yt = _YOUTUBE_RE.match(raw)
     if yt:
         query = yt.group(1).strip()
-        # Resolve the first video and open its watch page in Zen as a tab.
-        # Runs in the background so Spidy replies instantly; no mpv, no xdg-open.
-        target = shlex.quote(query)
-        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_youtube_zen.sh"
+        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_zen_play.sh"
         return FastCommand(
-            shell=f"setsid {str(script)!r} {target} >/dev/null 2>&1 &",
-            label=f"Opening YouTube in Zen: {query}",
+            shell=f"setsid {str(script)!r} {shlex.quote(query + ' on youtube')} >/dev/null 2>&1 &",
+            label=f"Playing in Zen: {query}",
+            wait=False,
+        )
+
+    media = re.match(
+        r"^(?:play|open|watch)\s+(.+?)\s+(?:on|in)\s+(spotify|soundcloud)$",
+        raw,
+        re.I,
+    )
+    if media:
+        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_zen_play.sh"
+        query = f"{media.group(1)} on {media.group(2)}"
+        return FastCommand(
+            shell=f"setsid {str(script)!r} {shlex.quote(query)} >/dev/null 2>&1 &",
+            label=f"Playing in Zen: {query}",
             wait=False,
         )
 

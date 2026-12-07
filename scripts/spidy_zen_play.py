@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Play a YouTube video inside the running Zen browser via Firefox RDP.
+"""Start video/audio in an existing Zen tab via Firefox DevTools protocol.
 
-Requires Zen's DevTools server on 127.0.0.1:6000 (enable `devtools.chrome.enabled`
-in about:config, then open the Browser Toolbox or restart Zen with
---start-debugger-server 6000).
+Usage: spidy_zen_play.py [url_fragment]
+Requires Zen's DevTools server on 127.0.0.1:6000.
 """
 
 from __future__ import annotations
@@ -18,27 +17,46 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from core.tooling.zen import list_tabs  # noqa: E402
 
 EXPRESSION = """(function(){
-  const v = document.querySelector('video');
-  if (!v) return 'no video element';
-  v.muted = false;
-  const p = v.play();
-  if (p && typeof p.then === 'function') p.catch(function(){});
-  return v.paused ? 'still paused' : 'playing';
+  const candidates = [
+    document.querySelector('video'),
+    document.querySelector('audio'),
+    document.querySelector('[aria-label*="Play" i]'),
+    document.querySelector('button[title*="Play" i]')
+  ];
+  for (const el of candidates) {
+    if (!el) continue;
+    if (typeof el.play === 'function') {
+      el.muted = false;
+      const p = el.play();
+      if (p && typeof p.catch === 'function') p.catch(function(){});
+      if (!el.paused) return 'playing';
+    } else if (typeof el.click === 'function') {
+      el.click();
+      return 'clicked play';
+    }
+  }
+  return 'no media control found';
 })()"""
 
 
 async def main() -> int:
+    fragment = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         tabs = await list_tabs(6000)
     except Exception as exc:  # noqa: BLE001
         print(f"RDP unavailable: {exc}", file=sys.stderr)
         return 2
-    target = next(
-        (tab for tab in tabs if "youtube.com/watch" in tab.get("url", "")),
-        None,
-    )
+    target = None
+    for tab in tabs:
+        url = tab.get("url", "")
+        if fragment and fragment in url:
+            target = tab
+            break
+        if not fragment and url.startswith("http"):
+            target = tab
+            break
     if target is None:
-        print("No YouTube tab found in Zen", file=sys.stderr)
+        print("No matching tab found in Zen", file=sys.stderr)
         return 1
 
     import websockets
@@ -58,7 +76,12 @@ async def main() -> int:
         await socket.send(json.dumps(payload))
         for _ in range(20):
             message = json.loads(await asyncio.wait_for(socket.recv(), timeout=15))
-            if message.get("from") == payload.get("to") or "error" in message or "threadActor" in message or "result" in message:
+            if (
+                message.get("from") == payload.get("to")
+                or "error" in message
+                or "threadActor" in message
+                or "result" in message
+            ):
                 return message
         return {}
 
