@@ -18,7 +18,7 @@ from core.fast import FastCommand, match_fast_command, run_fast_command
         ("screenshot", "Screenshot saved"),
         ("lock screen", "Screen locked"),
         ("play", "play"),
-        ("play asta edit in youtube", "Playing YouTube: asta edit"),
+        ("play asta edit in youtube", "Opening YouTube in Zen: asta edit"),
     ],
 )
 def test_fast_commands_match(message: str, label: str) -> None:
@@ -27,11 +27,11 @@ def test_fast_commands_match(message: str, label: str) -> None:
     assert command.label.startswith(label)
 
 
-def test_youtube_command_uses_mpv_not_browser() -> None:
+def test_youtube_command_uses_zen_not_mpv() -> None:
     command = match_fast_command("play asta edit in youtube")
     assert command is not None
-    assert "mpv" in command.shell
-    assert "ytsearch1" in command.shell
+    assert "spidy_youtube_zen.sh" in command.shell
+    assert "mpv" not in command.shell
     assert "xdg-open" not in command.shell
 
 

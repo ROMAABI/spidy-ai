@@ -75,12 +75,13 @@ def match_fast_command(text: str) -> FastCommand | None:
     yt = _YOUTUBE_RE.match(raw)
     if yt:
         query = yt.group(1).strip()
-        # mpv uses its yt-dlp hook to resolve the first result and actually play it.
-        # No browser window is opened.
-        target = shlex.quote(f"ytdl://ytsearch1:{query}")
+        # Resolve the first video and open its watch page in Zen as a tab.
+        # Runs in the background so Spidy replies instantly; no mpv, no xdg-open.
+        target = shlex.quote(query)
+        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_youtube_zen.sh"
         return FastCommand(
-            shell=f"setsid mpv --no-terminal --really-quiet --force-window=yes {target} >/dev/null 2>&1 &",
-            label=f"Playing YouTube: {query}",
+            shell=f"setsid {str(script)!r} {target} >/dev/null 2>&1 &",
+            label=f"Opening YouTube in Zen: {query}",
             wait=False,
         )
 
