@@ -345,7 +345,8 @@ class LlamaClient:
 
         last_timings: dict[str, Any] = {}
         started = time.monotonic()
-        async with httpx.AsyncClient(timeout=None) as client:
+        timeout = httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream(
                 "POST",
                 chat_completions_url(self.settings.base_url),

@@ -845,10 +845,21 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _drain(self, run: Any) -> None:
         """Forward agent events until the run closes, with SSE keep-alives."""
+        last_event = time.monotonic()
         while True:
             try:
                 event = run.events.get(timeout=15)
             except queue.Empty:
+                if time.monotonic() - last_event > 180:
+                    # A stalled model/permission must not hang the UI forever.
+                    self.emit(
+                        {
+                            "type": "error",
+                            "message": "The agent did not respond in time; the run was stopped.",
+                        }
+                    )
+                    self.spidy.agent.abort(run.run_id)
+                    return
                 try:
                     self.wfile.write(b": keep-alive\n\n")
                     self.wfile.flush()
@@ -858,6 +869,7 @@ class _Handler(BaseHTTPRequestHandler):
                     self.spidy.agent.abort(run.run_id)
                     return
                 continue
+            last_event = time.monotonic()
             if event is None:
                 break
             if event.get("type") == "complete" and isinstance(event.get("content"), str):

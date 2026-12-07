@@ -225,7 +225,7 @@ class NativeToolProvider:
             messages, tools, stream=True, temperature=temperature, max_tokens=max_tokens,
             top_p=top_p, repeat_penalty=repeat_penalty,
         )
-        timeout = httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
+        timeout = httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
         url = chat_completions_url(self.settings.base_url)
         accumulated: dict[int, dict[str, str]] = {}
         text_buffer: list[str] = []
