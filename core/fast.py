@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
+import shlex
 
 APP_COMMANDS = {
     "firefox": "firefox",
@@ -74,8 +75,14 @@ def match_fast_command(text: str) -> FastCommand | None:
     yt = _YOUTUBE_RE.match(raw)
     if yt:
         query = yt.group(1).strip()
-        url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
-        return FastCommand(shell=f"xdg-open {url!r}", label=f"Opening YouTube: {query}", wait=False)
+        # mpv uses its yt-dlp hook to resolve the first result and actually play it.
+        # No browser window is opened.
+        target = shlex.quote(f"ytdl://ytsearch1:{query}")
+        return FastCommand(
+            shell=f"setsid mpv --no-terminal --really-quiet --force-window=yes {target} >/dev/null 2>&1 &",
+            label=f"Playing YouTube: {query}",
+            wait=False,
+        )
 
     url = _URL_RE.search(raw)
     if url and (_OPEN_RE.match(raw) or raw.startswith("http")):
