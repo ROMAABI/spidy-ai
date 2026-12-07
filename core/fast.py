@@ -141,17 +141,28 @@ def match_fast_command(text: str) -> FastCommand | None:
     match = _PLAYER_RE.match(raw)
     if match:
         action = match.group(1).lower()
-        shells = {
-            "play": "playerctl play",
-            "pause": "playerctl pause",
-            "playpause": "playerctl play-pause",
-            "next track": "playerctl next",
-            "previous track": "playerctl previous",
-            "prev track": "playerctl previous",
-            "now playing": "playerctl metadata --format '{{title}} — {{artist}}'",
-            "what.s playing": "playerctl metadata --format '{{title}} — {{artist}}'",
+        verbs = {
+            "play": "play",
+            "pause": "pause",
+            "playpause": "play-pause",
+            "next track": "next",
+            "previous track": "previous",
+            "prev track": "previous",
+            "now playing": "metadata --format '{{title}} — {{artist}}'",
+            "what.s playing": "metadata --format '{{title}} — {{artist}}'",
         }
-        return FastCommand(shell=shells[action], label=action, capture=action.startswith("now") or "playing" in action)
+        verb = verbs[action]
+        # Observe the actual MPRIS player first; never fire a bare command blind.
+        shell = (
+            'P=$(playerctl -l | grep -m1 spotube || true); '
+            'if [ -n "$P" ]; then playerctl -p "$P" ' + verb + '; '
+            'else playerctl ' + verb + '; fi'
+        )
+        return FastCommand(
+            shell=shell,
+            label=action,
+            capture=action.startswith("now") or "playing" in action,
+        )
 
     match = _STAT_RE.match(raw)
     if match:
