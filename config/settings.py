@@ -71,6 +71,7 @@ class Settings:
     # Voice output via edge-tts (Tamil Pallavi by default).
     tts_enabled: bool = True
     tts_voice: str = "ta-IN-PallaviNeural"
+    tts_rate: str = "+15%"
     tts_executable: str = str(Path.home() / ".venv" / "tts" / "bin" / "edge-tts")
 
     @classmethod
@@ -131,11 +132,13 @@ class Settings:
         tts = data.get("tts", {})
         settings.tts_enabled = bool(tts.get("enabled", settings.tts_enabled))
         settings.tts_voice = str(tts.get("voice", settings.tts_voice))
+        settings.tts_rate = str(tts.get("rate", settings.tts_rate))
         settings.tts_executable = str(tts.get("executable", settings.tts_executable))
         env_tts = os.getenv("SPIDY_TTS")
         if env_tts is not None:
             settings.tts_enabled = env_tts.lower() in ("1", "true", "yes", "on")
         settings.tts_voice = os.getenv("SPIDY_TTS_VOICE", settings.tts_voice)
+        settings.tts_rate = os.getenv("SPIDY_TTS_RATE", settings.tts_rate)
         settings.tts_executable = os.getenv("SPIDY_TTS_BIN", settings.tts_executable)
 
         env_base = os.getenv("SPIDY_BASE_URL")
@@ -354,6 +357,7 @@ class Settings:
             "tts": {
                 "enabled": self.tts_enabled,
                 "voice": self.tts_voice,
+                "rate": self.tts_rate,
                 "executable": self.tts_executable,
             },
         }

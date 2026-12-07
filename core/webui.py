@@ -392,7 +392,10 @@ class _Handler(BaseHTTPRequestHandler):
             from core.tts import synthesize
 
             audio = synthesize(
-                text, voice=voice, executable=settings.tts_executable
+                text,
+                voice=voice,
+                rate=settings.tts_rate,
+                executable=settings.tts_executable,
             )
         except Exception as exc:  # noqa: BLE001
             self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
@@ -406,6 +409,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "public, max-age=3600")
         self.end_headers()
         self.wfile.write(audio)
+
+    def _toggle_tts(self) -> None:
+        """Local-only ALT+S toggle used by the desktop keybinding."""
+        host = self.client_address[0] if self.client_address else ""
+        if host not in ("127.0.0.1", "::1"):
+            self._json({"error": "local only"}, 403)
+            return
+        settings = self.spidy.settings
+        settings.tts_enabled = not settings.tts_enabled
+        settings.save_config()
+        self._json(
+            {
+                "enabled": settings.tts_enabled,
+                "voice": settings.tts_voice,
+                "rate": settings.tts_rate,
+            }
+        )
 
     def _html(self, body: str, status: int = 200) -> None:
         data = body.encode("utf-8")
@@ -519,6 +539,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if path == "/api/tts/toggle":
+            self._toggle_tts()
+            return
         if not self._require_auth():
             return
         if path == "/api/sessions":
@@ -643,6 +666,7 @@ class _Handler(BaseHTTPRequestHandler):
             "temperature": settings.temperature,
             "tts_enabled": getattr(settings, "tts_enabled", True),
             "tts_voice": getattr(settings, "tts_voice", "ta-IN-PallaviNeural"),
+            "tts_rate": getattr(settings, "tts_rate", "+15%"),
             "context_max": self.spidy.context_limit,
             "max_steps": getattr(settings, "agent_max_steps", 10),
             "dist": self.spidy.dist.is_dir(),

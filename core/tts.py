@@ -15,6 +15,7 @@ from pathlib import Path
 from utils.paths import state_dir
 
 DEFAULT_VOICE = "ta-IN-PallaviNeural"
+DEFAULT_RATE = "+15%"  # slightly faster than the calm default
 DEFAULT_EXECUTABLE = str(Path.home() / ".venv" / "tts" / "bin" / "edge-tts")
 MAX_CHARS = 1800
 
@@ -29,8 +30,8 @@ def clean_text(text: str) -> str:
     return cleaned[:MAX_CHARS]
 
 
-def cache_path(text: str, voice: str) -> Path:
-    digest = hashlib.sha256(f"{voice}\0{text}".encode()).hexdigest()[:20]
+def cache_path(text: str, voice: str, rate: str = DEFAULT_RATE) -> Path:
+    digest = hashlib.sha256(f"{voice}\0{rate}\0{text}".encode()).hexdigest()[:20]
     return state_dir() / "tts" / f"{digest}.mp3"
 
 
@@ -38,6 +39,7 @@ def synthesize(
     text: str,
     *,
     voice: str = DEFAULT_VOICE,
+    rate: str = DEFAULT_RATE,
     executable: str | None = None,
 ) -> bytes:
     """Return MP3 bytes for the spoken text, using a disk cache."""
@@ -52,14 +54,20 @@ def synthesize(
             "python -m venv ~/.venv/tts && ~/.venv/tts/bin/pip install edge-tts"
         )
 
-    target = cache_path(spoken, voice)
+    target = cache_path(spoken, voice, rate)
     if target.exists() and target.stat().st_size:
         return target.read_bytes()
 
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_suffix(".tmp")
     result = subprocess.run(
-        [bin_path, "--voice", voice, "--text", spoken, "--write-media", str(temp)],
+        [
+            bin_path,
+            "--voice", voice,
+            "--rate", rate or DEFAULT_RATE,
+            "--text", spoken,
+            "--write-media", str(temp),
+        ],
         capture_output=True,
         text=True,
         timeout=120,
@@ -79,6 +87,7 @@ def synthesize(
 __all__ = [
     "DEFAULT_EXECUTABLE",
     "DEFAULT_VOICE",
+    "DEFAULT_RATE",
     "cache_path",
     "clean_text",
     "synthesize",

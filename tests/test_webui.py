@@ -755,3 +755,14 @@ def test_tts_endpoint_respects_disabled_setting(
     with _paired_client(base, server) as client:
         response = client.post("/api/tts", json={"text": "hello"})
         assert response.status_code == 403
+
+
+def test_tts_toggle_endpoint_needs_no_pairing(web) -> None:
+    server, base, _store = web
+    before = server.settings.tts_enabled
+    with httpx.Client(base_url=base, timeout=10) as client:
+        response = client.post("/api/tts/toggle")
+        assert response.status_code == 200
+        assert response.json()["enabled"] is (not before)
+        assert response.json()["rate"] == "+15%"
+    assert server.settings.tts_enabled is (not before)

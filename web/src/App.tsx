@@ -28,11 +28,6 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.altKey && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        chat.toggleTts();
-        return;
-      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         newChat();
@@ -42,7 +37,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [newChat, chat.toggleTts]);
+  }, [newChat]);
 
   const sidebar = (onClose?: () => void) => (
     <Sidebar
