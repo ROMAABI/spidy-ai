@@ -7,6 +7,8 @@ import {
   Cpu,
   Menu,
   MessagesSquare,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -22,6 +24,8 @@ interface TopBarProps {
   onModel: (model: string) => void;
   onMode: (mode: Mode) => void;
   onMenu: () => void;
+  tts: boolean;
+  onTts: () => void;
   serverMode?: boolean;
   modelLocked?: boolean;
   agentDisabled?: boolean;
@@ -39,6 +43,8 @@ export function TopBar({
   onModel,
   onMode,
   onMenu,
+  tts,
+  onTts,
   serverMode = false,
   modelLocked = false,
   agentDisabled = false,
@@ -66,6 +72,15 @@ export function TopBar({
     <header className="card relative z-20 flex items-center gap-2 px-3 py-2.5 sm:px-4">
       <button type="button" onClick={onMenu} className="icon-btn lg:hidden" aria-label="Open menu">
         <Menu className="h-4 w-4" />
+      </button>
+      <button
+        type="button"
+        onClick={onTts}
+        className="icon-btn"
+        aria-label={tts ? "Mute voice" : "Enable voice"}
+        title={tts ? "Voice on (Tamil Pallavi)" : "Voice off"}
+      >
+        {tts ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
       </button>
 
       {/* Model picker */}

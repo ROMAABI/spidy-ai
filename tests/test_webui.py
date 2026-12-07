@@ -733,3 +733,25 @@ def test_agent_stream_forces_fresh_context_for_vague_price(
         )
         assert response.status_code == 200
         assert "### Web search results" in seen_kwargs[0]["extra_context"]
+
+
+def test_tts_endpoint_returns_audio(web, monkeypatch: pytest.MonkeyPatch) -> None:
+    server, base, _store = web
+    import core.tts as tts_module
+
+    monkeypatch.setattr(tts_module, "synthesize", lambda *_a, **_k: b"ID3-MP3")
+    with _paired_client(base, server) as client:
+        response = client.post("/api/tts", json={"text": "வணக்கம்"})
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "audio/mpeg"
+        assert response.content == b"ID3-MP3"
+
+
+def test_tts_endpoint_respects_disabled_setting(
+    web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, base, _store = web
+    monkeypatch.setattr(server.settings, "tts_enabled", False)
+    with _paired_client(base, server) as client:
+        response = client.post("/api/tts", json={"text": "hello"})
+        assert response.status_code == 403

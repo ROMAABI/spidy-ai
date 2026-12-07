@@ -17,3 +17,8 @@ name = "Abi"
 # Local RAG profile. Stored in the config directory, never committed to git.
 profile = "profile.md"
 as_of = "2026-12-31"
+
+[tts]
+enabled = true
+voice = "ta-IN-PallaviNeural"
+executable = "/home/spix/.venv/tts/bin/edge-tts"

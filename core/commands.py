@@ -32,6 +32,7 @@ COMMAND_DEFS: list[tuple[str, str]] = [
     ("/lsp [status|stop]", "Inspect or stop language servers"),
     ("/init", "Create a starter AGENTS.md in the workspace"),
     ("/web", "Open the web UI in a browser (Ctrl+W)"),
+    ("/tts [on|off]", "Toggle spoken replies (edge-tts, Tamil Pallavi)"),
     ("/websearch [on|off|status|test <q>|url <url>]", "Configure & test SearXNG web search"),
     ("/exit", "Quit the application"),
 ]

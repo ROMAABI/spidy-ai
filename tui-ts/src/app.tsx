@@ -702,6 +702,16 @@ export function App(props: { chat: Chat }) {
       case "/compact":
         void props.chat.compactChat(arg)
         return true
+      case "/tts": {
+        const value = arg.trim().toLowerCase()
+        if (value === "on" || value === "off") {
+          if ((value === "on") !== props.chat.tts()) props.chat.toggleTts()
+          flash(`Voice: ${value.toUpperCase()} (Tamil Pallavi)`)
+        } else {
+          flash(`Voice: ${props.chat.tts() ? "ON" : "OFF"} — usage /tts on|off`)
+        }
+        return true
+      }
       case "/search": {
         // Quick toggle for auto web search (same signal /websearch sets).
         if (arg === "on" || arg === "off") {

@@ -87,6 +87,8 @@ export default function App() {
           onModel={chat.setModel}
           onMode={chat.setMode}
           onMenu={() => setDrawerOpen(true)}
+          tts={chat.ttsEnabled}
+          onTts={chat.toggleTts}
           serverMode={chat.serverMode}
           modelLocked={chat.serverMode}
           agentDisabled={!chat.agentAvailable}

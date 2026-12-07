@@ -372,6 +372,41 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _tts(self) -> None:
+        """Speak text through edge-tts and return MP3 bytes."""
+        try:
+            body = self._read_json()
+        except (ValueError, json.JSONDecodeError):
+            self._json({"error": "invalid json"}, 400)
+            return
+        text = str(body.get("text") or "").strip()
+        if not text:
+            self._json({"error": "text required"}, 400)
+            return
+        settings = self.spidy.settings
+        if not settings.tts_enabled:
+            self._json({"error": "tts disabled"}, 403)
+            return
+        voice = str(body.get("voice") or settings.tts_voice)
+        try:
+            from core.tts import synthesize
+
+            audio = synthesize(
+                text, voice=voice, executable=settings.tts_executable
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+            return
+        if not audio:
+            self._json({"error": "nothing to speak"}, 400)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Length", str(len(audio)))
+        self.send_header("Cache-Control", "public, max-age=3600")
+        self.end_headers()
+        self.wfile.write(audio)
+
     def _html(self, body: str, status: int = 200) -> None:
         data = body.encode("utf-8")
         self.send_response(status)
@@ -503,6 +538,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._set_context()
         elif path == "/api/agent/settings":
             self._agent_settings()
+        elif path == "/api/tts":
+            self._tts()
         elif path in ("/api/mcp", "/api/skills", "/api/lsp"):
             self._service_action(path.split("/")[-1])
         elif path == "/api/attachments/prepare":
@@ -604,6 +641,8 @@ class _Handler(BaseHTTPRequestHandler):
             "base_url": settings.base_url,
             "permission_mode": getattr(settings, "permission_mode", "auto"),
             "temperature": settings.temperature,
+            "tts_enabled": getattr(settings, "tts_enabled", True),
+            "tts_voice": getattr(settings, "tts_voice", "ta-IN-PallaviNeural"),
             "context_max": self.spidy.context_limit,
             "max_steps": getattr(settings, "agent_max_steps", 10),
             "dist": self.spidy.dist.is_dir(),

@@ -68,6 +68,10 @@ class Settings:
     # Personal RAG memory: relative paths resolve inside the config directory.
     profile_path: str = "profile.md"
     profile_as_of: str = "2026-12-31"
+    # Voice output via edge-tts (Tamil Pallavi by default).
+    tts_enabled: bool = True
+    tts_voice: str = "ta-IN-PallaviNeural"
+    tts_executable: str = str(Path.home() / ".venv" / "tts" / "bin" / "edge-tts")
 
     @classmethod
     def load(cls) -> "Settings":
@@ -123,6 +127,16 @@ class Settings:
         settings.profile_as_of = str(memory.get("as_of", settings.profile_as_of))
         if os.getenv("SPIDY_USER_PROFILE"):
             settings.profile_path = os.environ["SPIDY_USER_PROFILE"]
+
+        tts = data.get("tts", {})
+        settings.tts_enabled = bool(tts.get("enabled", settings.tts_enabled))
+        settings.tts_voice = str(tts.get("voice", settings.tts_voice))
+        settings.tts_executable = str(tts.get("executable", settings.tts_executable))
+        env_tts = os.getenv("SPIDY_TTS")
+        if env_tts is not None:
+            settings.tts_enabled = env_tts.lower() in ("1", "true", "yes", "on")
+        settings.tts_voice = os.getenv("SPIDY_TTS_VOICE", settings.tts_voice)
+        settings.tts_executable = os.getenv("SPIDY_TTS_BIN", settings.tts_executable)
 
         env_base = os.getenv("SPIDY_BASE_URL")
         env_brain = os.getenv("SPIDY_BRAIN")
@@ -336,6 +350,11 @@ class Settings:
             "memory": {
                 "profile": self.profile_path,
                 "as_of": self.profile_as_of,
+            },
+            "tts": {
+                "enabled": self.tts_enabled,
+                "voice": self.tts_voice,
+                "executable": self.tts_executable,
             },
         }
 

@@ -124,6 +124,30 @@ export function useChat() {
   const [focusSignal, setFocusSignal] = useState(0);
   const [server, setServer] = useState<ServerInfo | null>(null);
   const [booting, setBooting] = useState(true);
+  const [ttsEnabled, setTtsEnabled] = useState(true);
+  const ttsRef = useRef(ttsEnabled);
+  ttsRef.current = ttsEnabled;
+
+  const speak = useCallback(async (text: string) => {
+    if (!ttsRef.current || !text.trim()) return;
+    try {
+      const response = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!response.ok) return;
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+    } catch {
+      // Voice is optional; the text reply is already visible.
+    }
+  }, []);
+
+  const toggleTts = useCallback(() => setTtsEnabled((value) => !value), []);
   const abortRef = useRef<AbortController | null>(null);
   const streamingRef = useRef(false);
   const serverRef = useRef<ServerInfo | null>(null);
@@ -617,6 +641,7 @@ export function useChat() {
           tokPerSec: finalCount / Math.max(elapsed - ttft, 0.001),
         }));
         if (useServer) refreshTitles();
+        void speak(content);
       } catch (error) {
         const aborted = error instanceof DOMException && error.name === "AbortError";
         if (aborted) {
@@ -648,6 +673,7 @@ export function useChat() {
       runCommand,
       state.model,
       state.userName,
+      speak,
     ],
   );
 
@@ -701,6 +727,8 @@ export function useChat() {
     streamingId,
     focusSignal,
     booting,
+    ttsEnabled,
+    toggleTts,
     serverMode: server !== null,
     serverInfo: server,
     agentAvailable: server === null,

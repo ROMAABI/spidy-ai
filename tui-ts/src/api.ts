@@ -371,6 +371,20 @@ export class SpidyClient {
     return this.json("/api/mode", { method: "POST", body: JSON.stringify({ mode }) })
   }
 
+  /** Synthesize spoken audio for a completed reply (Tamil Pallavi by default). */
+  async speak(text: string, voice?: string): Promise<Uint8Array> {
+    const response = await fetch(`${this.base}/api/tts`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify({ text, ...(voice ? { voice } : {}) }),
+    })
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "")
+      throw new Error(detail || `TTS failed (${response.status})`)
+    }
+    return new Uint8Array(await response.arrayBuffer())
+  }
+
   commands(): Promise<CommandDef[]> {
     return this.json<{ commands: CommandDef[] }>("/api/commands").then((data) => data.commands ?? [])
   }

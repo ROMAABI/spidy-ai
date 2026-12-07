@@ -77,6 +77,7 @@ Switch anytime: `/theme cyberpunk`
 - **🕷 Working animations** — the OpenTUI client shows spider/silk scenes driven by live agent phases; `spidy_anim.py` provides the same renderers as pure Rich (`--still` / `--bench`)
 - **🧠 Context window** — set to the model's capability: `1,000,000` tokens for Nemotron-3-Ultra; auto-compacts at 80%, `/context` overrides
 - **👤 User profile RAG** — `~/.config/spidy/profile.md` is injected into every chat and agent prompt (local only, never committed). Path and `as_of` date come from `[memory]` in `config.toml`.
+- **🔊 Voice output** — completed replies are spoken with `edge-tts` using the Tamil **Pallavi** voice (`ta-IN-PallaviNeural`). Toggle with `/tts on|off` or the speaker button. Configure `[tts]` in `config.toml` (`enabled`, `voice`, `executable`). Requires `~/.venv/tts` with `edge-tts` and `mpv` for the terminal client.
 - **🧠 NVIDIA NIM brain** — Crosshair AI's Nemotron models and key, no local model or GPU needed
 - **🌐 Web UI** — the same server serves a browser app: `/web` or `Ctrl+W` prints a one-time pairing link; chats are shared with the TUI
 - **📁 Sessions** — SQLite, auto-titles, search, rename/delete, fresh `New chat` on launch, `--continue` to resume, message queue
@@ -239,6 +240,7 @@ another empty chat without creating a DB row until the first message is sent.
 | `/web` | open the web UI in a browser (pairing link, shared sessions) |
 | `/websearch [on\|off\|status\|test <q>\|url <url>]` | `/websearch test latest OpenTUI release` |
 | `/theme [name]` | `/theme opencode`, `/theme violet`, `/theme dark`, `/theme light`, `/theme system` (OpenTUI) |
+| `/tts [on\|off]` | `/tts on` — speak replies with the Tamil Pallavi voice |
 | `/model [name]` | `/model nvidia/nemotron-3.5-lightning-30b-a3b` |
 | `/sidebar [show\|hide\|toggle]` | sidebar nav |
 | `/copy` | copy last reply |
@@ -451,6 +453,9 @@ confirm_commands = false
 | `SPIDY_THEME` | theme |
 | `SPIDY_AGENT_MODE` | `1/true/yes/on` |
 | `SPIDY_WORKSPACE` | workspace dir |
+| `SPIDY_TTS` | `1/true/yes/on` to enable spoken replies |
+| `SPIDY_TTS_VOICE` | edge-tts voice (default `ta-IN-PallaviNeural`) |
+| `SPIDY_TTS_BIN` | path to `edge-tts` executable |
 | `SEARXNG_URL` | search URL |
 | `SPIDY_REGION` | user region for price/latest queries |
 | `SPIDY_TUI_DEBUG_LOG` | resize/debug log path (default `~/.local/state/spidy/tui-debug.log`) |

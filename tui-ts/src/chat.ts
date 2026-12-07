@@ -253,6 +253,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
   const [notice, setNoticeSignal] = createSignal<string | null>(null)
   // Web search defaults ON, like the classic TUI (websearch_enabled = True).
   const [websearch, setWebsearchSignal] = createSignal(true)
+  const [tts, setTts] = createSignal(true)
   const [attachments, setAttachments] = createSignal<AttachmentDescriptor[]>([])
   const [attachmentCaps, setAttachmentCaps] = createSignal<AttachmentCaps | null>(null)
   const [connected, setConnected] = createSignal<boolean | null>(null)
@@ -284,6 +285,30 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
 
   function toggleWebsearch(): void {
     setWebsearch(!websearch())
+  }
+
+  async function speak(text: string): Promise<void> {
+    if (!tts() || !text.trim()) return
+    try {
+      const data = await client.speak(text)
+      const { writeFileSync } = await import("node:fs")
+      const { tmpdir } = await import("node:os")
+      const { join } = await import("node:path")
+      const target = join(tmpdir(), `spidy-tts-${Date.now()}.mp3`)
+      writeFileSync(target, data)
+      Bun.spawn(["mpv", "--no-video", "--really-quiet", target], {
+        stdout: "ignore",
+        stderr: "ignore",
+      })
+    } catch {
+      // Voice is optional; the written reply is already in the transcript.
+    }
+  }
+
+  function toggleTts(): void {
+    const next = !tts()
+    setTts(next)
+    setNotice(`Voice: ${next ? "ON (Tamil Pallavi)" : "OFF"}`)
   }
 
   const activeSession = createMemo<Session | undefined>(
@@ -946,6 +971,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
         return memoryFallback ? markMemoryFallback(patched) : patched
       })
       void refreshTitles()
+      void speak(content)
     } catch (error) {
       applyFailure(sessionId, assistantId, error, content, false)
     } finally {
@@ -1153,6 +1179,12 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
       finishTurn()
       await reconcile(sessionId)
       void refreshTitles()
+      if (!failure && !stopped) {
+        const finished = sessions()
+          .find((session) => session.id === sessionId)
+          ?.messages.find((message) => message.id === assistantId)
+        void speak(finished?.content ?? "")
+      }
     } catch (error) {
       const aborted = stopped || wasStopped(error)
       applyFailure(sessionId, assistantId, error, "", aborted)
@@ -1398,6 +1430,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
       provider,
       temperature,
       websearch: websearch(),
+      tts: tts(),
     }
   })
 
@@ -1438,6 +1471,8 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     websearch,
     setWebsearch,
     toggleWebsearch,
+    tts,
+    toggleTts,
     attachments,
     attachmentCaps,
     addAttachment,
