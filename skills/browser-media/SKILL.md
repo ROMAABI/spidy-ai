@@ -12,8 +12,10 @@ Use this skill when the user asks to play a video/audio, watch something, or ope
 - Drive **the connected Chromium directly** with the Playwright MCP browser tools:
   `browser_tabs`, `browser_navigate`, `browser_snapshot`, `browser_click`,
   `browser_evaluate`, `browser_take_screenshot`.
-- The Chromium is launched with `--remote-debugging-port=9222 --user-data-dir=$HOME/.config/chromium`
-  by `scripts/start_spidy_chromium.sh` — the user's **real** profile, not a temporary one.
+- There is **no always-on browser service**. When a media command arrives, Spidy launches
+  Chromium on demand with `--remote-debugging-port=9222 --user-data-dir=$HOME/.config/chromium`
+  via `scripts/start_spidy_chromium.sh` — the user's **real** profile, not a temporary one.
+  If the user closes Chromium, leave it closed; do not relaunch it until another command needs it.
   Playwright MCP attaches with `--cdp-endpoint http://127.0.0.1:9222`. Do **not** use
   `--browser chromium` or `--executable-path`.
 - Do **not** launch Zen, call `xdg-open`, or start a second browser process.
