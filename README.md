@@ -65,6 +65,8 @@ Switch anytime: `/theme cyberpunk`
 - **💬 Chat mode** — token streaming, `⚡ Xs` timing badge, rich markdown, `❐ Copy` / `Ctrl+Y`
 - **🤖 Agent mode** — multi-turn ReAct loop, auto intent-detect (`create a script`, `run pytest`…) or `/mode agent`
   - Tools: `read_file` · `write_file` · `edit_file` · `list_dir` (50 entries, non-recursive) · `grep_search` · `run_command` · `web_search` · `webfetch`
+  - Browser: `browser_tabs` · `browser_navigate` · `browser_snapshot` · `browser_click` · `browser_type` · `browser_press_key` · `browser_find` · `browser_evaluate` · `browser_screenshot` (Playwright MCP bridge)
+  - Desktop: `gui_key` · `gui_type` · `gui_mouse` · `gui_click` · `gui_screenshot` · `window_list` · `window_focus` · `window_close` · `process_list` · `process_signal` · `system_info`
   - Sandboxed to `workspace_dir` (default `.`), path-escape blocked
 - **🖼 Attachments** — images/videos/PDF/text/code via `/attach`, `Ctrl+O` picker, drag-style paste, or `Ctrl+V` clipboard image/text; multimodal handled by the NVIDIA NIM VLM when available
 - **🔍 Web Search RAG** — query rewrite from chat history, intent routing, entity relevance gate, local SearXNG → public fallback → DuckDuckGo, retailer pages for availability, Jina Reader / direct fetch deep-read → grounded answer with sources

@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from core.tooling import ToolContext, build_default_registry
+from core.tooling import browser as browser_module
+from core.tooling import computer
+from core.permissions import PermissionManager
+
+
+@pytest.fixture()
+def ctx(tmp_path: Path) -> ToolContext:
+    return ToolContext(root=tmp_path)
+
+
+def test_registry_exposes_computer_and_browser_tools() -> None:
+    registry = build_default_registry()
+    names = set(registry.names())
+    expected = {
+        "browser_tabs",
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_click",
+        "browser_type",
+        "browser_press_key",
+        "browser_find",
+        "browser_evaluate",
+        "browser_screenshot",
+        "gui_key",
+        "gui_type",
+        "gui_mouse",
+        "gui_click",
+        "gui_screenshot",
+        "window_list",
+        "window_focus",
+        "window_close",
+        "process_list",
+        "process_signal",
+        "system_info",
+    }
+    assert expected <= names
+
+
+@pytest.mark.asyncio
+async def test_gui_key_sends_raw_keycodes(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[str]] = []
+
+    async def fake_run(args: list[str], timeout: int = 30):
+        calls.append(args)
+        return 0, "", ""
+
+    monkeypatch.setattr(computer, "_run", fake_run)
+    result = await computer.gui_key(ctx, {"keys": "28:1 28:0"})
+
+    assert result.ok is True
+    assert calls == [["ydotool", "key", "28:1", "28:0"]]
+
+
+@pytest.mark.asyncio
+async def test_gui_key_rejects_shell_metacharacters(ctx: ToolContext) -> None:
+    result = await computer.gui_key(ctx, {"keys": "28:1 ; rm -rf /"})
+    assert result.ok is False
+    assert "keycode" in result.output
+
+
+@pytest.mark.asyncio
+async def test_window_list_parses_hyprctl(ctx: ToolContext, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = [
+        {
+            "address": "0xabc123",
+            "class": "zen",
+            "title": "Example",
+            "workspace": {"name": "1"},
+        }
+    ]
+
+    async def fake_run(args: list[str], timeout: int = 30):
+        return 0, json.dumps(payload), ""
+
+    monkeypatch.setattr(computer, "_run", fake_run)
+    result = await computer.window_list(ctx, {})
+
+    assert result.ok is True
+    assert "0xabc123" in result.output
+    assert "zen: Example" in result.output
+
+
+@pytest.mark.asyncio
+async def test_browser_tool_forwards_to_mcp(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, dict]] = []
+
+    async def fake_call(tool: str, args: dict | None = None) -> str:
+        calls.append((tool, args or {}))
+        return "### Result\n- 0: (current) [](about:blank)"
+
+    monkeypatch.setattr(browser_module, "browser_call", fake_call)
+    spec = build_default_registry().get("browser_tabs")
+    assert spec is not None
+    result = await spec.handler(ctx, {"action": "list"})
+
+    assert result.ok is True
+    assert "about:blank" in result.output
+    assert calls == [("browser_tabs", {"action": "list"})]
+
+
+def test_browser_and_gui_auto_allowed() -> None:
+    manager = PermissionManager(mode="auto")
+    assert manager.evaluate("browser", "*").effect == "allow"
+    assert manager.evaluate("gui", "*").effect == "allow"
+
+    readonly = PermissionManager(mode="readonly")
+    assert readonly.evaluate("browser", "*").effect == "deny"
+    assert readonly.evaluate("gui", "*").effect == "deny"

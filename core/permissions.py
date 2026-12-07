@@ -90,6 +90,8 @@ def default_rules(mode: str = "auto") -> list[PermissionRule]:
         PermissionRule("webfetch", "*", "allow"),
         PermissionRule("web_search", "*", "allow"),
         PermissionRule("mcp", "*", "allow"),
+        PermissionRule("browser", "*", "allow"),
+        PermissionRule("gui", "*", "allow"),
     ]
     normalized = (mode or "auto").lower()
     if normalized == "readonly":
@@ -100,6 +102,8 @@ def default_rules(mode: str = "auto") -> list[PermissionRule]:
                 PermissionRule("webfetch", "*", "deny"),
                 PermissionRule("web_search", "*", "deny"),
                 PermissionRule("mcp", "*", "deny"),
+                PermissionRule("browser", "*", "deny"),
+                PermissionRule("gui", "*", "deny"),
             ]
         )
     elif normalized == "ask":
@@ -109,6 +113,8 @@ def default_rules(mode: str = "auto") -> list[PermissionRule]:
                 PermissionRule("bash", "*", "ask"),
                 PermissionRule("webfetch", "*", "ask"),
                 PermissionRule("web_search", "*", "ask"),
+                PermissionRule("browser", "*", "ask"),
+                PermissionRule("gui", "*", "ask"),
             ]
         )
     else:  # auto

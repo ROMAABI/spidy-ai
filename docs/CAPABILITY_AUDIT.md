@@ -31,3 +31,9 @@ assumed. Spidy must still discover tools at runtime — integrations can change.
 
 The operating contract for this behavior lives in `UNFILTERED_SYSTEM_PROMPT.md`
 and is loaded by both chat mode (`tui/app.py`) and agent mode (`core/tools.py`).
+
+The agent registry (`core/tooling/`) exposes these integrations as tools:
+`browser_*` (persistent Playwright MCP bridge), `gui_*` (ydotool), `window_*`
+(hyprctl), `gui_screenshot` (grim), and `process_*` / `system_info`. Chat mode
+still runs the NIM brain through `NativeToolProvider`; agent mode uses the
+registry above.

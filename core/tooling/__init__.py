@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from core.tooling.browser import browser_tools
+from core.tooling.computer import computer_tools
 from core.tooling.filesystem import filesystem_tools
 from core.tooling.git import git_tools
 from core.tooling.patch import patch_tools
@@ -24,7 +26,9 @@ __all__ = [
     "ToolResult",
     "ToolSpec",
     "boolean_prop",
+    "browser_tools",
     "build_default_registry",
+    "computer_tools",
     "filesystem_tools",
     "git_tools",
     "integer_prop",
@@ -36,7 +40,13 @@ __all__ = [
 ]
 
 
-def build_default_registry(*, include_git: bool = True, include_web: bool = True) -> ToolRegistry:
+def build_default_registry(
+    *,
+    include_git: bool = True,
+    include_web: bool = True,
+    include_computer: bool = True,
+    include_browser: bool = True,
+) -> ToolRegistry:
     registry = ToolRegistry()
     registry.register_all(filesystem_tools())
     registry.register_all(shell_tools())
@@ -45,4 +55,8 @@ def build_default_registry(*, include_git: bool = True, include_web: bool = True
         registry.register_all(git_tools())
     if include_web:
         registry.register_all(web_tools())
+    if include_computer:
+        registry.register_all(computer_tools())
+    if include_browser:
+        registry.register_all(browser_tools())
     return registry
