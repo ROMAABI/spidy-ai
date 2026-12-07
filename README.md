@@ -169,7 +169,7 @@ Without this, SPIDY still falls back to public SearXNG / Wikipedia / DuckDuckGo.
 # In-app: /websearch status
 ```
 
-Script does: detect `docker`/`podman` → generate `searxng/settings.yml` (secret + `json` format) → run `searxng/searxng:latest` on `8888`.
+Script does: detect `docker`/`podman` → generate `searxng/settings.yml` (secret + `json` format) → run `searxng/searxng:latest` on `8888` with public DNS (`8.8.8.8`, `1.1.1.1`) so the container can resolve search engines. Check with `/websearch status`.
 
 ---
 

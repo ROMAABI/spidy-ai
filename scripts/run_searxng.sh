@@ -65,6 +65,8 @@ echo "🚀 Launching official SearXNG container on port ${PORT}..."
 $RUNNER run -d \
     --name "${CONTAINER_NAME}" \
     -p "${PORT}:8080" \
+    --dns 8.8.8.8 \
+    --dns 1.1.1.1 \
     -v "${SEARXNG_DIR}:/etc/searxng" \
     -e "SEARXNG_BASE_URL=http://localhost:${PORT}/" \
     --restart unless-stopped \
