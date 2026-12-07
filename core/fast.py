@@ -75,10 +75,10 @@ def match_fast_command(text: str) -> FastCommand | None:
     yt = _YOUTUBE_RE.match(raw)
     if yt:
         query = yt.group(1).strip()
-        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_zen_play.sh"
+        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_play.py"
         return FastCommand(
             shell=f"setsid {str(script)!r} {shlex.quote(query + ' on youtube')} >/dev/null 2>&1 &",
-            label=f"Playing in Zen: {query}",
+            label=f"Playing in Chromium: {query}",
             wait=False,
         )
 
@@ -88,11 +88,11 @@ def match_fast_command(text: str) -> FastCommand | None:
         re.I,
     )
     if media:
-        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_zen_play.sh"
+        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_play.py"
         query = f"{media.group(1)} on {media.group(2)}"
         return FastCommand(
             shell=f"setsid {str(script)!r} {shlex.quote(query)} >/dev/null 2>&1 &",
-            label=f"Playing in Zen: {query}",
+            label=f"Playing in Chromium: {query}",
             wait=False,
         )
 
