@@ -1,23 +1,23 @@
 /**
- * The landing wordmark: block-art interpretation of the SVG SPIDY logo from
- * docs/design/spidy_ai_voice_assistant.html. It uses the design's per-letter
- * rose -> magenta -> indigo gradient with a diagonal specular sweep.
+ * The landing wordmark: the exact 36-column SPIDY ASCII art from the design
+ * brief, shared with the Textual TUI (tui/logo.py). Colour comes from the
+ * design's per-letter rose -> magenta -> indigo gradient with a shimmer sweep.
  */
 
 import { parseColor, type ColorInput } from "@opentui/core"
 import { tint } from "../theme"
 
-/** Chamfered block-letter wordmark spelling SPIDY (39 cells). */
+/** Exact ASCII wordmark spelling SPIDY (36 columns, trailing spaces kept). */
 export const LOGO_ROWS: string[] = [
-  "▄█████▀ ▄█████▀ ███████ ▄█████▀ ██   ██",
-  "███████ ███████   ███   ███████ ██   ██",
-  "██▀▀▀▀▀ ██████▀   ███   ███  ██  █████ ",
-  "▀▀█████ ██▀▀▀▀▀   ███   ███  ██   ███  ",
-  "███████ ██        ███   ███████   ███  ",
-  "▀█████▄ ██      ███████ ▀█████▄   ███  ",
+  "███████╗██████╗ ██╗██████╗ ██╗   ██╗",
+  "██╔════╝██╔══██╗██║██╔══██╗╚██╗ ██╔╝",
+  "███████╗██████╔╝██║██║  ██║ ╚████╔╝ ",
+  "╚════██║██╔═══╝ ██║██║  ██║  ╚██╔╝  ",
+  "███████║██║     ██║██████╔╝   ██║   ",
+  "╚══════╝╚═╝     ╚═╝╚═════╝    ╚═╝   ",
 ]
 
-export const LOGO_WIDTH = 39
+export const LOGO_WIDTH = 36
 
 /** Narrow-terminal fallback: the same word in three rows of box drawing. */
 export const COMPACT_ROWS: string[] = [

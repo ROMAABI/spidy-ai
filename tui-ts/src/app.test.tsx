@@ -430,7 +430,7 @@ describe("OpenTUI client", () => {
 
     const frame = setup.captureCharFrame()
     // Wordmark + tagline + greeting
-    expect(frame).toContain("▄█████▀ ▄█████▀ ███████ ▄█████▀ ██   ██")
+    expect(frame).toContain("███████╗██████╗ ██╗██████╗ ██╗   ██╗")
     expect(frame).toContain("ai voice assistant · online")
     expect(frame).toContain("Where should we start?")
     // The prompt pill with real server data

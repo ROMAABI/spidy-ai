@@ -73,7 +73,7 @@ Switch anytime: `/theme cyberpunk`
 - **🔍 Web Search RAG** — query rewrite from chat history, intent routing, entity relevance gate, local SearXNG → public fallback → DuckDuckGo, retailer pages for availability, Jina Reader / direct fetch deep-read → grounded answer with sources
 - **🛑 Cancellation** — `Ctrl+C`, `/stop`, or `Ctrl+X s` cancels the active turn; queued messages continue
 - **🎨 7 themes** — `tokyo-night` (default), `dracula`, `deep-purple`, `nord`, `cyberpunk`, `emerald`, `system` (transparent)
-- **🕸 SPIDY wordmark** — the SVG design in `docs/design/` drives the web UI, with a truecolor block-art version (rose → magenta → indigo + shimmer) in the TUI
+- **🕸 SPIDY wordmark** — the SVG design in `docs/design/` drives the web UI; the exact 36-column ASCII wordmark from `tui/logo.py` is shared by the Textual TUI and the active OpenTUI client, with the rose → magenta → indigo gradient and shimmer
 - **🕷 Working animations** — `spidy_anim.py` drives spider/silk scenes from real agent events (phase, tool, first token, turn end); `python spidy_anim.py --still` / `--bench` to inspect
 - **🧠 NVIDIA NIM brain** — Crosshair AI's Nemotron models and key, no local model or GPU needed
 - **🌐 Web UI** — the same server serves a browser app: `/web` or `Ctrl+W` prints a one-time pairing link; chats are shared with the TUI
