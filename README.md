@@ -458,6 +458,7 @@ confirm_commands = false
 | `SPIDY_TTS` | `1/true/yes/on` to enable spoken replies |
 | `SPIDY_TTS_VOICE` | edge-tts voice (default `ta-IN-PallaviNeural`) |
 | `SPIDY_TTS_RATE` | speech rate (default `+30%`) |
+| `SPIDY_TTS_VOLUME` | synthetic voice gain (default `+100%`) |
 | `SPIDY_TTS_BIN` | path to `edge-tts` executable |
 | `SEARXNG_URL` | search URL |
 | `SPIDY_REGION` | user region for price/latest queries |

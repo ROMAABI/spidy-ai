@@ -22,4 +22,5 @@ as_of = "2026-12-31"
 enabled = true
 voice = "ta-IN-PallaviNeural"
 rate = "+30%"
+volume = "+100%"
 executable = "/home/spix/.venv/tts/bin/edge-tts"
