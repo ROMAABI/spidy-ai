@@ -74,6 +74,7 @@ Switch anytime: `/theme cyberpunk`
 - **🛑 Cancellation** — `Ctrl+C`, `/stop`, or `Ctrl+X s` cancels the active turn; queued messages continue
 - **🎨 7 themes** — `tokyo-night` (default), `dracula`, `deep-purple`, `nord`, `cyberpunk`, `emerald`, `system` (transparent)
 - **🕸 SPIDY wordmark** — the SVG design in `docs/design/` drives the web UI, with a truecolor block-art version (rose → magenta → indigo + shimmer) in the TUI
+- **🕷 Working animations** — `spidy_anim.py` drives spider/silk scenes from real agent events (phase, tool, first token, turn end); `python spidy_anim.py --still` / `--bench` to inspect
 - **🧠 NVIDIA NIM brain** — Crosshair AI's Nemotron models and key, no local model or GPU needed
 - **🌐 Web UI** — the same server serves a browser app: `/web` or `Ctrl+W` prints a one-time pairing link; chats are shared with the TUI
 - **📁 Sessions** — SQLite, auto-titles, search, rename/delete, fresh `New chat` on launch, `--continue` to resume, message queue

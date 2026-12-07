@@ -72,6 +72,13 @@ Screen {
     height: 1;
 }
 
+#landing-silk-bar,
+#chat-silk-bar {
+    width: 1fr;
+    height: 2;
+    content-align: center middle;
+}
+
 .nav-section-title {
     text-style: bold;
     padding: 0 1;

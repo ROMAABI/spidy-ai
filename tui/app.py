@@ -45,6 +45,8 @@ from core.skills import SkillsManager
 from core.titles import suggest_title
 from core.tooling import build_default_registry
 from core.tools import WorkspaceTools, AGENT_SYSTEM_PROMPT
+import spidy_anim as anim
+
 from sessions.store import SessionStore, format_session_timestamp
 from tui.logo import SpidyLogo
 from tui.themes import THEMES, DEFAULT_THEME, Theme, get_theme, generate_all_themes_css
@@ -1035,6 +1037,7 @@ class SpidyTUI(App):
         self._warmup_failed = False
         self._mcp_started = False
         self._mcp_error = ""
+        self.working_anim = anim.WorkingState()
 
         permission_rules: list[PermissionRule] = []
         for raw in getattr(settings, "permission_rules", []) or []:
@@ -1060,6 +1063,13 @@ class SpidyTUI(App):
         self.lsp: LSPManager | None = None
         if getattr(settings, "lsp_enabled", True):
             self.lsp = LSPManager(settings.workspace_dir)
+
+    def _silk_bar(self, widget_id: str) -> Widget:
+        """Truecolor spider bar, or an empty placeholder when animations are off."""
+        truecolor = getattr(self.console, "color_system", None) == "truecolor"
+        if os.environ.get("NO_ANIMATION") or not truecolor or not anim.HAS_TEXTUAL:
+            return Static("", id=widget_id, classes="silk-bar-plain")
+        return anim.SilkBar(self.working_anim, id=widget_id)
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="shell"):
@@ -1116,6 +1126,8 @@ class SpidyTUI(App):
                                 yield Static("3", classes="sug-num")
                                 yield Static("Help me plan", classes="sug-text")
 
+                        yield self._silk_bar("landing-silk-bar")
+
                         with Horizontal(id="prompt-card"):
                             yield LandingInput(
                                 placeholder="Ask Spidy anything… (/ for commands)",
@@ -1145,6 +1157,7 @@ class SpidyTUI(App):
                     with Vertical(id="chat-autocomplete", classes="autocomplete-popup"):
                         yield ListView(id="chat-autocomplete-items", classes="autocomplete-list")
                     yield Static("", id="statusbar")
+                    yield self._silk_bar("chat-silk-bar")
                     with Container(id="input-area"):
                         with Horizontal(id="input-card"):
                             yield ChatInput(
@@ -1801,6 +1814,7 @@ class SpidyTUI(App):
         started = time.monotonic()
         self.is_streaming = True
         self.total_gen_count += 1
+        self.working_anim.begin_turn()
 
         # Show streaming indicator
         container = self.query_one("#chat-messages", Vertical)
@@ -1847,7 +1861,9 @@ class SpidyTUI(App):
                     )
                     if needs_search:
                         indicator.update("✦ Searching the web...")
+                        self.working_anim.set_phase(anim.SEARCHING)
                         for search_query in search_queries:
+                            self.working_anim.set_phase(anim.READING)
                             context = await search_context(
                                 search_query,
                                 searxng_url=self.settings.searxng_url,
@@ -1863,6 +1879,7 @@ class SpidyTUI(App):
             async for chunk in self.client.stream_chat(messages):
                 if first_token_at is None and chunk:
                     first_token_at = time.monotonic()
+                    self.working_anim.set_phase(anim.WRITING)
                 self.output_buffer += chunk
                 self.total_tokens += 1
                 indicator.update(Text(f"✦ {self.output_buffer}"))
@@ -1907,6 +1924,7 @@ class SpidyTUI(App):
             now = datetime.now().strftime("%I:%M %p")
             self.write_message("assistant", f"**Error:** `{exc}`", timestamp=now)
         finally:
+            self.working_anim.end_turn()
             self.is_streaming = False
             self.update_status_bar()
 
@@ -2057,12 +2075,14 @@ class SpidyTUI(App):
                     current_thought += chunk
                     self.total_tokens += 1
                     phase = "writing"
+                    self.working_anim.set_phase(anim.WRITING)
                     _render_status()
                     scroll.scroll_end(animate=False)
 
                 elif event.type == "reasoning":
                     current_reasoning += str(event.content)
                     phase = "reasoning"
+                    self.working_anim.set_phase(anim.THINKING)
                     _render_status()
                     scroll.scroll_end(animate=False)
 
@@ -2096,6 +2116,7 @@ class SpidyTUI(App):
                     current_step = step_num
                     phase = "tool"
                     active_tool = t_name
+                    self.working_anim.set_phase(anim.TOOL, t_name)
                     _render_status()
                     card = ToolStepCard(
                         tool_name=t_name,
@@ -2129,6 +2150,7 @@ class SpidyTUI(App):
                         card.update_status(status=status, result=res)
                     phase = "analyzing"
                     active_tool = ""
+                    self.working_anim.set_phase(anim.THINKING)
                     _render_status()
                     scroll.scroll_end(animate=False)
 
@@ -2220,6 +2242,7 @@ class SpidyTUI(App):
                 status_timer.stop()
             except Exception:
                 pass
+            self.working_anim.end_turn()
             self.is_streaming = False
             self.update_status_bar()
 
