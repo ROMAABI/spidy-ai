@@ -666,7 +666,7 @@ class _Handler(BaseHTTPRequestHandler):
             "temperature": settings.temperature,
             "tts_enabled": getattr(settings, "tts_enabled", True),
             "tts_voice": getattr(settings, "tts_voice", "ta-IN-PallaviNeural"),
-            "tts_rate": getattr(settings, "tts_rate", "+15%"),
+            "tts_rate": getattr(settings, "tts_rate", "+30%"),
             "context_max": self.spidy.context_limit,
             "max_steps": getattr(settings, "agent_max_steps", 10),
             "dist": self.spidy.dist.is_dir(),

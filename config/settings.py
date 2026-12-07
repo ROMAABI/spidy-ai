@@ -71,7 +71,7 @@ class Settings:
     # Voice output via edge-tts (Tamil Pallavi by default).
     tts_enabled: bool = True
     tts_voice: str = "ta-IN-PallaviNeural"
-    tts_rate: str = "+15%"
+    tts_rate: str = "+30%"
     tts_executable: str = str(Path.home() / ".venv" / "tts" / "bin" / "edge-tts")
 
     @classmethod

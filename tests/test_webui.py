@@ -764,5 +764,5 @@ def test_tts_toggle_endpoint_needs_no_pairing(web) -> None:
         response = client.post("/api/tts/toggle")
         assert response.status_code == 200
         assert response.json()["enabled"] is (not before)
-        assert response.json()["rate"] == "+15%"
+        assert response.json()["rate"] == "+30%"
     assert server.settings.tts_enabled is (not before)

@@ -15,7 +15,7 @@ from pathlib import Path
 from utils.paths import state_dir
 
 DEFAULT_VOICE = "ta-IN-PallaviNeural"
-DEFAULT_RATE = "+15%"  # slightly faster than the calm default
+DEFAULT_RATE = "+30%"  # slightly faster than the calm default
 DEFAULT_EXECUTABLE = str(Path.home() / ".venv" / "tts" / "bin" / "edge-tts")
 MAX_CHARS = 1800
 
