@@ -42,11 +42,12 @@ yourself in exactly this order.
   CDP-controlled browser — do not retry them. Maximize the **OS window** instead.
 - Focus Chromium by address, then verify the active class before dispatching:
   ```bash
-  hyprctl eval "hl.dsp.focus({window='address:<id>'})"
+  hyprctl eval "hl.dispatch(hl.dsp.focus({window='address:<id>'}))"
   hyprctl -j activewindow   # must show class chromium
   ```
-  If focus silently fails, Alt+Tab with ydotool (`56:1 55:1 55:0 56:0`) and
-  re-check each step. Never maximize a window you have not confirmed is Chromium.
+  `hl.dsp.focus(...)` alone only builds a dispatcher and returns `ok` without
+  moving focus — always wrap it in `hl.dispatch(...)`. Never maximize a window
+  you have not confirmed is Chromium.
 - Window state on this Hyprland (0 = normal, 1 = maximized/full width,
   2 = true fullscreen). Set it explicitly so the call is idempotent:
   ```bash

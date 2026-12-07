@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import subprocess
 import sys
 import time
@@ -64,30 +63,20 @@ def focus_chromium() -> tuple[bool, str]:
     if not address:
         return False, "no Chromium window found"
 
+    # hl.dsp.focus(...) only builds a dispatcher; hl.dispatch(...) executes it.
     subprocess.run(
-        ["hyprctl", "eval", f"hl.dsp.focus({{window='address:{address}'}})"],
+        [
+            "hyprctl",
+            "eval",
+            f"hl.dispatch(hl.dsp.focus({{window='address:{address}'}}))",
+        ],
         capture_output=True,
         timeout=10,
     )
     active = _hypr_json("activewindow")
     if "chromium" in _active_class(active):
         return True, address
-
-    # On this Hyprland build the focus eval sometimes reports ok without moving
-    # focus. Alt+Tab through ydotool is the verified fallback — check each step.
-    env = os.environ.copy()
-    env.setdefault("YDOTOOL_SOCKET", "/run/user/1000/.ydotool_socket")
-    for _ in range(3):
-        subprocess.run(
-            ["ydotool", "key", "56:1", "55:1", "55:0", "56:0"],
-            env=env,
-            capture_output=True,
-            timeout=10,
-        )
-        active = _hypr_json("activewindow")
-        if "chromium" in _active_class(active):
-            return True, address
-    return False, "Chromium could not be focused"
+    return False, f"Chromium could not be focused (active: {_active_class(active) or 'unknown'})"
 
 
 def maximize_active(fullscreen: bool = False) -> dict[str, Any]:

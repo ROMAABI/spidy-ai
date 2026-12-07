@@ -37,9 +37,12 @@ takes **half** the physical pixel value.
 
 ## This machine
 
-- Focus by address: `hyprctl eval "hl.dsp.focus({window='address:<id>'})"`.
+- Focus by address: `hyprctl eval "hl.dispatch(hl.dsp.focus({window='address:<id>'}))"`.
+  `hl.dsp.X()` only **builds** a dispatcher — it returns `ok` without acting.
+  Always wrap it in `hl.dispatch(...)`, including `window.fullscreen_state`.
   `hyprctl dispatch focuswindow address:...` is unsupported here.
-- Alt+Tab is owned by Hyprland/`hyde-shell`; do not use it for focus.
+- Alt+Tab is owned by Hyprland/`hyde-shell` (it opens a switcher needing an
+  apply key); do not use it for focus. Verify with `hyprctl -j activewindow`.
 - Space opens the global app launcher; never assume Space reached the app.
 - `ydotool type -- "text"` works once focus is confirmed; keycodes: Enter `28`, Ctrl `29`,
   Alt `56`, Tab `55`, Shift `42`, `k` `37`, `L` `38`, `T` `20`.

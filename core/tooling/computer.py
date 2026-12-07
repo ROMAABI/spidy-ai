@@ -143,12 +143,25 @@ async def window_focus(context: ToolContext, args: dict[str, Any]) -> ToolResult
     address = str(args.get("address") or "").strip()
     if not _ADDRESS_RE.match(address):
         return ToolResult.failure("address must be a window id like 0x5630ff309fa0")
-    # Hyprland 0.57's CLI wraps dispatchers in Lua; this form is the one
-    # that reliably focuses a window by address on this machine.
+    # Hyprland's Lua CLI: hl.dsp.focus(...) only *builds* a dispatcher; it must
+    # be passed to hl.dispatch(...) to actually move focus. Verify afterwards.
     code, out, err = await _run(
-        ["hyprctl", "eval", f"hl.dsp.focus({{window='address:{address}'}})"],
+        [
+            "hyprctl",
+            "eval",
+            f"hl.dispatch(hl.dsp.focus({{window='address:{address}'}}))",
+        ],
     )
-    return _result(code, out, err, "hyprctl focus")
+    if code:
+        return _result(code, out, err, "hyprctl focus")
+    active_code, active_out, _ = await _run(["hyprctl", "-j", "activewindow"])
+    try:
+        active = json.loads(active_out) if active_code == 0 else {}
+    except json.JSONDecodeError:
+        active = {}
+    if str(active.get("address") or "").lower() != address.lower():
+        return ToolResult.failure(f"Focus dispatch ran but active window is {active.get('class') or 'unknown'}")
+    return ToolResult.success(f"Focused {address} ({active.get('class') or 'window'})")
 
 
 async def window_close(context: ToolContext, args: dict[str, Any]) -> ToolResult:

@@ -91,6 +91,36 @@ async def test_window_list_parses_hyprctl(ctx: ToolContext, monkeypatch: pytest.
 
 
 @pytest.mark.asyncio
+async def test_window_focus_dispatches_and_verifies(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[str]] = []
+    active = {"address": "0xabc123", "class": "chromium"}
+
+    async def fake_run(args: list[str], timeout: int = 30):
+        calls.append(args)
+        if args[1] == "eval":
+            return 0, "ok", ""
+        return 0, json.dumps(active), ""
+
+    monkeypatch.setattr(computer, "_run", fake_run)
+    result = await computer.window_focus(ctx, {"address": "0xabc123"})
+
+    assert result.ok is True
+    assert "Focused 0xabc123" in result.output
+    expression = calls[0][2]
+    assert "hl.dispatch(hl.dsp.focus(" in expression
+    assert "hl.dsp.focus(" in expression
+    assert calls[1] == ["hyprctl", "-j", "activewindow"]
+
+    active["address"] = "0xdead00"
+    active["class"] = "kitty"
+    failed = await computer.window_focus(ctx, {"address": "0xabc123"})
+    assert failed.ok is False
+    assert "active window" in failed.output
+
+
+@pytest.mark.asyncio
 async def test_browser_tool_forwards_to_mcp(
     ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
