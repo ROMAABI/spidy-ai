@@ -76,6 +76,7 @@ Switch anytime: `/theme cyberpunk`
 - **🕸 SPIDY wordmark** — the SVG design in `docs/design/` drives the web UI; the exact 36-column ASCII wordmark is shared by `spidy_anim.py` and the OpenTUI client, with the rose → magenta → indigo gradient and shimmer
 - **🕷 Working animations** — the OpenTUI client shows spider/silk scenes driven by live agent phases; `spidy_anim.py` provides the same renderers as pure Rich (`--still` / `--bench`)
 - **🧠 Context window** — set to the model's capability: `1,000,000` tokens for Nemotron-3-Ultra; auto-compacts at 80%, `/context` overrides
+- **👤 User profile RAG** — `~/.config/spidy/profile.md` is injected into every chat and agent prompt (local only, never committed). Path and `as_of` date come from `[memory]` in `config.toml`.
 - **🧠 NVIDIA NIM brain** — Crosshair AI's Nemotron models and key, no local model or GPU needed
 - **🌐 Web UI** — the same server serves a browser app: `/web` or `Ctrl+W` prints a one-time pairing link; chats are shared with the TUI
 - **📁 Sessions** — SQLite, auto-titles, search, rename/delete, fresh `New chat` on launch, `--continue` to resume, message queue

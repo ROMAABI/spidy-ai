@@ -12,3 +12,8 @@ temperature = 0.2
 [ui]
 title = "Spidy AI"
 name = "Abi"
+
+[memory]
+# Local RAG profile. Stored in the config directory, never committed to git.
+profile = "profile.md"
+as_of = "2026-12-31"

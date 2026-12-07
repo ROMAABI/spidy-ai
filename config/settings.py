@@ -65,6 +65,9 @@ class Settings:
     lsp_enabled: bool = True
     skills_enabled: bool = True
     skills_dirs: list[str] = field(default_factory=list)
+    # Personal RAG memory: relative paths resolve inside the config directory.
+    profile_path: str = "profile.md"
+    profile_as_of: str = "2026-12-31"
 
     @classmethod
     def load(cls) -> "Settings":
@@ -114,6 +117,12 @@ class Settings:
         skill_dirs = skills.get("dirs", settings.skills_dirs)
         if isinstance(skill_dirs, list):
             settings.skills_dirs = [str(item) for item in skill_dirs]
+
+        memory = data.get("memory", {})
+        settings.profile_path = str(memory.get("profile", settings.profile_path))
+        settings.profile_as_of = str(memory.get("as_of", settings.profile_as_of))
+        if os.getenv("SPIDY_USER_PROFILE"):
+            settings.profile_path = os.environ["SPIDY_USER_PROFILE"]
 
         env_base = os.getenv("SPIDY_BASE_URL")
         env_brain = os.getenv("SPIDY_BRAIN")
@@ -323,6 +332,10 @@ class Settings:
             "skills": {
                 "enabled": self.skills_enabled,
                 "dirs": self.skills_dirs,
+            },
+            "memory": {
+                "profile": self.profile_path,
+                "as_of": self.profile_as_of,
             },
         }
 
