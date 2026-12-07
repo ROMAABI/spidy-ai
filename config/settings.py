@@ -8,10 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from core.nim import (
+    DEFAULT_CONTEXT_LIMIT,
     DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
     DEFAULT_TEMPERATURE,
     NIM_BASE_URL,
+    context_limit_for,
     is_nim_endpoint,
     load_crosshair_config,
     resolve_api_key,
@@ -53,7 +55,7 @@ class Settings:
     agent_tool_timeout: int = 180
     provider: str = "auto"  # auto | native | prompt
     agent_warmup: bool = True
-    context_limit: int = 32_768
+    context_limit: int = DEFAULT_CONTEXT_LIMIT
     compact_threshold: float = 0.8
     compact_keep_tokens: int = 4_000
     permission_mode: str = "auto"  # auto | ask | readonly
@@ -90,7 +92,10 @@ class Settings:
         settings.agent_tool_timeout = agent.get("tool_timeout", settings.agent_tool_timeout)
         settings.provider = agent.get("provider", settings.provider)
         settings.agent_warmup = agent.get("warmup", settings.agent_warmup)
-        settings.context_limit = agent.get("context_limit", settings.context_limit)
+        explicit_context = agent.get("context_limit")
+        settings.context_limit = (
+            explicit_context if explicit_context is not None else settings.context_limit
+        )
         settings.compact_threshold = agent.get("compact_threshold", settings.compact_threshold)
         settings.compact_keep_tokens = agent.get("compact_keep_tokens", settings.compact_keep_tokens)
 
@@ -167,6 +172,11 @@ class Settings:
                 settings.context_limit = int(env_context)
             except ValueError:
                 pass
+        elif settings.brain == "nim" and explicit_context is None:
+            # Use the selected model's advertised window unless the user chose one.
+            settings.context_limit = (
+                context_limit_for(settings.model) or DEFAULT_CONTEXT_LIMIT
+            )
         env_model = os.getenv("SPIDY_MODEL")
         if env_model:
             settings.model = env_model

@@ -215,3 +215,13 @@ def test_chat_pump_uses_native_provider_for_nim(
 
     assert any(event.get("content") == "hello from nim" for event in events)
     assert any(event.get("type") == "finished" for event in events)
+
+
+def test_context_limit_uses_model_capability(
+    crosshair_dir: Path, spidy_config: Path
+) -> None:
+    _write_settings(crosshair_dir)
+    settings = Settings.load()
+
+    assert settings.model == ORDER[0]
+    assert settings.context_limit == 1_000_000

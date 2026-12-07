@@ -27,6 +27,9 @@ DEFAULT_MODEL_ORDER: tuple[str, ...] = (
 DEFAULT_MODEL = DEFAULT_MODEL_ORDER[0]
 DEFAULT_TEMPERATURE = 0.2
 DEFAULT_MAX_TOKENS = 2048
+# NVIDIA's model card: Nemotron-3-Ultra supports up to 1M tokens of context.
+DEFAULT_CONTEXT_LIMIT = 1_000_000
+MODEL_CONTEXT_LIMITS: dict[str, int] = {DEFAULT_MODEL: DEFAULT_CONTEXT_LIMIT}
 KEYRING_SERVICE = "crosshair-ai"
 
 
@@ -106,6 +109,11 @@ def available_models(config: CrosshairConfig | None = None) -> list[str]:
     return list((config or load_crosshair_config()).model_order)
 
 
+def context_limit_for(model: str) -> int | None:
+    """Known context window for a model, or None when unspecified."""
+    return MODEL_CONTEXT_LIMITS.get(model)
+
+
 def resolve_api_key(config: CrosshairConfig | None = None) -> str:
     """Resolve the NIM key without ever logging or persisting it."""
     for name in ("SPIDY_NVIDIA_API_KEY", "NVIDIA_API_KEY", "SPIDY_API_KEY"):
@@ -149,6 +157,8 @@ __all__ = [
     "DEFAULT_MODEL_ORDER",
     "DEFAULT_TEMPERATURE",
     "DEFAULT_MAX_TOKENS",
+    "DEFAULT_CONTEXT_LIMIT",
+    "context_limit_for",
     "CrosshairConfig",
     "available_models",
     "config_dir",
