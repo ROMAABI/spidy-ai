@@ -25,7 +25,7 @@ from core.tooling.types import (
 )
 
 DEFAULT_COMMAND = (
-    "npx -y @playwright/mcp --browser chromium --executable-path /usr/bin/chromium"
+    "npx -y @playwright/mcp --executable-path /usr/bin/chromium"
 )
 CALL_TIMEOUT = 90
 
