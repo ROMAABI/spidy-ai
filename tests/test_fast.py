@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+import pytest
+
+from core.fast import FastCommand, match_fast_command, run_fast_command
+
+
+@pytest.mark.parametrize(
+    "message,label",
+    [
+        ("open firefox", "Opening firefox"),
+        ("launch zen", "Opening zen"),
+        ("volume up", "Volume up"),
+        ("mute", "Volume mute"),
+        ("brightness down", "Brightness down"),
+        ("how's my ram", "ram"),
+        ("disk", "disk"),
+        ("screenshot", "Screenshot saved"),
+        ("lock screen", "Screen locked"),
+        ("play", "play"),
+    ],
+)
+def test_fast_commands_match(message: str, label: str) -> None:
+    command = match_fast_command(message)
+    assert command is not None
+    assert command.label.startswith(label)
+
+
+def test_normal_task_falls_through_to_agent() -> None:
+    assert match_fast_command("refactor the parser and add tests") is None
+    assert match_fast_command("tell me about me") is None
+
+
+@pytest.mark.asyncio
+async def test_fast_command_runs_and_captures_output() -> None:
+    result = await run_fast_command(
+        FastCommand(shell="printf ok", label="Checked", capture=True)
+    )
+    assert result == "Checked: ok"

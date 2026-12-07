@@ -761,6 +761,24 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         self.emit({"type": "start", "session_id": session_id})
+
+        # Common laptop commands skip the model entirely — instant execution.
+        from core.fast import match_fast_command, run_fast_command
+
+        fast = match_fast_command(message)
+        if fast is not None:
+            try:
+                answer = asyncio.run(run_fast_command(fast))
+            except Exception as exc:  # noqa: BLE001
+                answer = f"Could not run that: {exc}"
+            self.spidy.store.add_message(session_id, "user", message)
+            self.spidy.store.add_message(session_id, "assistant", answer)
+            self.emit({"type": "text", "content": answer})
+            self.emit({"type": "complete", "content": answer})
+            self.spidy.queue_title(session_id, answer)
+            self.emit_done()
+            return
+
         try:
             attachments = body.get("attachments") or []
             if attachments:

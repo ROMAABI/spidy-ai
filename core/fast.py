@@ -1,0 +1,165 @@
+"""Instant command router for common laptop control requests.
+
+Simple imperative commands ("open firefox", "volume up", "how's my RAM")
+should not pay a 15-30s reasoning round-trip. These are matched locally and
+executed directly; everything else falls through to the LLM agent.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+APP_COMMANDS = {
+    "firefox": "firefox",
+    "zen": "zen-browser",
+    "zen browser": "zen-browser",
+    "spotify": "spotify",
+    "zed": "zed",
+    "vscodium": "codium",
+    "kitty": "kitty",
+    "foot": "foot",
+    "mpv": "mpv",
+    "settings": "gnome-control-center",
+}
+
+PROCESS_NAMES = {
+    "firefox": "firefox",
+    "zen": "zen-bin",
+    "zen browser": "zen-bin",
+    "spotify": "spotify",
+    "zed": "zed",
+    "vscodium": "codium",
+    "kitty": "kitty",
+    "foot": "foot",
+    "mpv": "mpv",
+}
+
+_URL_RE = re.compile(r"https?://[^\s]+", re.I)
+_OPEN_RE = re.compile(r"^(?:open|launch|start)\s+(.+)$", re.I)
+_CLOSE_RE = re.compile(r"^(?:close|kill|quit)\s+(.+)$", re.I)
+_VOLUME_RE = re.compile(r"^(?:(?:volume|sound)\s+)?(up|down|mute|unmute)$", re.I)
+_BRIGHT_RE = re.compile(r"^brightness\s+(up|down)$", re.I)
+_PLAYER_RE = re.compile(
+    r"^(play|pause|playpause|next track|previous track|prev track|now playing|what.s playing)$",
+    re.I,
+)
+_STAT_RE = re.compile(
+    r"^(how.s my |what.s my |show me |get )?(ram|memory|battery|disk|cpu|uptime|ip address|ip)$",
+    re.I,
+)
+_SHOT_RE = re.compile(r"^(take |capture )?screenshot$", re.I)
+_LOCK_RE = re.compile(r"^lock( screen)?$", re.I)
+
+
+@dataclass
+class FastCommand:
+    shell: str
+    label: str
+    capture: bool = False
+    args: list[str] = field(default_factory=list)
+
+
+def match_fast_command(text: str) -> FastCommand | None:
+    raw = (text or "").strip()
+    if not raw:
+        return None
+
+    url = _URL_RE.search(raw)
+    if url and (_OPEN_RE.match(raw) or raw.startswith("http")):
+        return FastCommand(
+            shell=f"xdg-open {url.group(0)!r}",
+            label=f"Opening {url.group(0)}",
+        )
+
+    match = _OPEN_RE.match(raw)
+    if match:
+        target = match.group(1).strip().lower()
+        cmd = APP_COMMANDS.get(target)
+        if cmd:
+            return FastCommand(shell=f"setsid {cmd} >/dev/null 2>&1 &", label=f"Opening {target}")
+        return None
+
+    match = _CLOSE_RE.match(raw)
+    if match:
+        target = match.group(1).strip().lower()
+        proc = PROCESS_NAMES.get(target)
+        if proc:
+            return FastCommand(shell=f"pkill -x {proc}", label=f"Closing {target}")
+        return None
+
+    match = _VOLUME_RE.match(raw)
+    if match:
+        action = match.group(1).lower()
+        shell = {
+            "up": "pactl set-sink-volume @DEFAULT_SINK@ +5%",
+            "down": "pactl set-sink-volume @DEFAULT_SINK@ -5%",
+            "mute": "pactl set-sink-mute @DEFAULT_SINK@ 1",
+            "unmute": "pactl set-sink-mute @DEFAULT_SINK@ 0",
+        }[action]
+        return FastCommand(shell=shell, label=f"Volume {action}")
+
+    match = _BRIGHT_RE.match(raw)
+    if match:
+        action = match.group(1).lower()
+        return FastCommand(
+            shell=f"brightnessctl set {'+10%' if action == 'up' else '10%-'}",
+            label=f"Brightness {action}",
+        )
+
+    match = _PLAYER_RE.match(raw)
+    if match:
+        action = match.group(1).lower()
+        shells = {
+            "play": "playerctl play",
+            "pause": "playerctl pause",
+            "playpause": "playerctl play-pause",
+            "next track": "playerctl next",
+            "previous track": "playerctl previous",
+            "prev track": "playerctl previous",
+            "now playing": "playerctl metadata --format '{{title}} — {{artist}}'",
+            "what.s playing": "playerctl metadata --format '{{title}} — {{artist}}'",
+        }
+        return FastCommand(shell=shells[action], label=action, capture=action.startswith("now") or "playing" in action)
+
+    match = _STAT_RE.match(raw)
+    if match:
+        which = match.group(2).lower()
+        shells = {
+            "ram": "free -h",
+            "memory": "free -h",
+            "battery": "upower -i /org/freedesktop/UPower/devices/battery_BAT0 | grep -E 'state|percentage' || true",
+            "disk": "df -h /",
+            "cpu": "uptime",
+            "uptime": "uptime",
+            "ip": "hostname -I | awk '{print $1}'",
+            "ip address": "hostname -I | awk '{print $1}'",
+        }
+        return FastCommand(shell=shells[which], label=which, capture=True)
+
+    if _SHOT_RE.match(raw):
+        target = Path.home() / "Pictures" / f"spidy-{datetime.now():%Y%m%d-%H%M%S}.png"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return FastCommand(shell=f"grim {str(target)!r}", label=f"Screenshot saved to {target}")
+
+    if _LOCK_RE.match(raw):
+        return FastCommand(shell="loginctl lock-session", label="Screen locked")
+
+    return None
+
+
+async def run_fast_command(command: FastCommand) -> str:
+    proc = await asyncio.create_subprocess_shell(
+        command.shell,
+        stdout=asyncio.subprocess.PIPE if command.capture else asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    out, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
+    detail = out.decode("utf-8", errors="replace").strip() if command.capture else ""
+    return f"{command.label}{': ' + detail if detail else ''}"
+
+
+__all__ = ["FastCommand", "match_fast_command", "run_fast_command"]

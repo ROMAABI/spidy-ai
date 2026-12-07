@@ -766,3 +766,32 @@ def test_tts_toggle_endpoint_needs_no_pairing(web) -> None:
         assert response.json()["enabled"] is (not before)
         assert response.json()["rate"] == "+30%"
     assert server.settings.tts_enabled is (not before)
+
+
+def test_agent_stream_uses_fast_command_without_model(
+    web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, base, _store = web
+    import core.fast as fast_module
+
+    monkeypatch.setattr(
+        fast_module,
+        "match_fast_command",
+        lambda text: fast_module.FastCommand(shell="true", label="Done instantly"),
+    )
+
+    async def fake_run(_command):
+        return "Done instantly"
+
+    monkeypatch.setattr(fast_module, "run_fast_command", fake_run)
+
+    with _paired_client(base, server) as client:
+        session_id = client.post("/api/sessions").json()["id"]
+        with client.stream(
+            "POST",
+            "/api/agent",
+            json={"session_id": session_id, "message": "volume up"},
+        ) as response:
+            body = "".join(response.iter_lines())
+            assert "Done instantly" in body
+            assert '"type": "run"' not in body
