@@ -82,7 +82,11 @@ async def gui_mouse(context: ToolContext, args: dict[str, Any]) -> ToolResult:
         x, y = int(args.get("x")), int(args.get("y"))
     except (TypeError, ValueError):
         return ToolResult.failure("x and y must be integers")
-    code, out, err = await _run(["ydotool", "mousemove", "--absolute", "--", str(x), str(y)])
+    # ydotool's absolute coordinate space is half of the physical screen.
+    tx, ty = int(x * 0.5), int(y * 0.5)
+    code, out, err = await _run(
+        ["ydotool", "mousemove", "--absolute", "--", str(tx), str(ty)]
+    )
     return _result(code, out, err, "ydotool mousemove")
 
 
@@ -139,8 +143,12 @@ async def window_focus(context: ToolContext, args: dict[str, Any]) -> ToolResult
     address = str(args.get("address") or "").strip()
     if not _ADDRESS_RE.match(address):
         return ToolResult.failure("address must be a window id like 0x5630ff309fa0")
-    code, out, err = await _run(["hyprctl", "dispatch", "focuswindow", f"address:{address}"])
-    return _result(code, out, err, "hyprctl focuswindow")
+    # Hyprland 0.57's CLI wraps dispatchers in Lua; this form is the one
+    # that reliably focuses a window by address on this machine.
+    code, out, err = await _run(
+        ["hyprctl", "eval", f"hl.dsp.focus({{window='address:{address}'}})"],
+    )
+    return _result(code, out, err, "hyprctl focus")
 
 
 async def window_close(context: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -218,11 +226,11 @@ def computer_tools() -> list[ToolSpec]:
         ),
         ToolSpec(
             name="gui_mouse",
-            description="Move the mouse pointer to absolute screen coordinates.",
+            description="Move the mouse to PHYSICAL pixel coordinates (converted to ydotool half-scale).",
             parameters=object_schema(
                 {
-                    "x": integer_prop("Absolute X coordinate"),
-                    "y": integer_prop("Absolute Y coordinate"),
+                    "x": integer_prop("Physical X pixel"),
+                    "y": integer_prop("Physical Y pixel"),
                 },
                 ["x", "y"],
             ),
