@@ -77,7 +77,7 @@ class PlaywrightBridge:
                 return
         except Exception:
             pass
-        script = Path(__file__).resolve().parent.parent / "scripts" / "start_spidy_chromium.sh"
+        script = Path(__file__).resolve().parent.parent.parent / "scripts" / "start_spidy_chromium.sh"
         subprocess.run([str(script)], timeout=30, check=False)
 
     async def _start(self) -> None:
