@@ -43,7 +43,21 @@ _REALTIME_PATTERNS = [
     "cm of",
     "minister of",
     "what happened",
+    "postpaid",
+    "prepaid",
+    "family plan",
+    "mobile plan",
+    "data pack",
+    "recharge",
+    "jio",
+    "airtel",
+    "vodafone idea",
 ]
+
+# "if any plan is here 449" / "plan 399 jio" are shopping questions even though
+# they contain no explicit "price" or "latest" keyword.
+_PLAN_PRICE_RE = re.compile(r"\bplan\b.*\b\d{2,6}\b|\b\d{2,6}\b.*\bplan\b", re.IGNORECASE)
+_MONEY_RE = re.compile(r"(?:₹|rs\.?|rupees?)\s*\d+|\d+\s*(?:₹|rs\.?|rupees?)", re.IGNORECASE)
 
 _YEAR_RE = re.compile(r"\b(2\d{3})\b")
 # "do you know X" / "what is X" about a product or person still needs fresh
@@ -89,6 +103,8 @@ def _office_query(question: str) -> str | None:
 def _has_realtime_signal(question: str) -> bool:
     lowered = question.lower()
     if any(pattern in lowered for pattern in _REALTIME_PATTERNS):
+        return True
+    if _PLAN_PRICE_RE.search(question) or _MONEY_RE.search(question):
         return True
     for year in _YEAR_RE.findall(question):
         if int(year) >= _CURRENT_YEAR - 2:

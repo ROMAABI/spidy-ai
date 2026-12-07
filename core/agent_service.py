@@ -362,6 +362,76 @@ class AgentRuntime:
                     "run_id": run.run_id,
                 }
             )
+            messages = self.store.context_messages(run.session_id)
+            # Fresh facts must come from the web, never from frozen model memory.
+            # The TS client usually supplies this context; force it server-side
+            # too so CLI/API callers and skipped research phases get the same data.
+            if "Web search results" not in context:
+                from core.client import LlamaClient
+                from core.orchestrator import decide_search
+                from core.research import rewrite_query, search_context
+
+                latest_user = next(
+                    (
+                        str(item.get("content") or "")
+                        for item in reversed(messages)
+                        if item.get("role") == "user"
+                    ),
+                    "",
+                )
+                if latest_user.strip():
+                    try:
+                        needs, queries = await decide_search(
+                            latest_user, LlamaClient(self.settings)
+                        )
+                        if needs:
+                            run.emit({"type": "stage", "stage": "searching"})
+                            client = LlamaClient(self.settings)
+                            history = [
+                                str(item.get("content") or "")[:500]
+                                for item in messages
+                                if item.get("role") == "user"
+                            ][-6:]
+                            rewritten = await rewrite_query(
+                                queries[0] if queries else latest_user,
+                                history,
+                                client,
+                                self.settings.search_region,
+                            )
+                            candidates = [rewritten] + [
+                                query
+                                for query in queries + [latest_user]
+                                if query != rewritten
+                            ]
+                            fresh = ""
+                            for query in candidates:
+                                fresh = await search_context(
+                                    query,
+                                    searxng_url=self.settings.searxng_url,
+                                    deep_read=self.settings.searxng_deep_read,
+                                )
+                                if fresh:
+                                    break
+                            if fresh:
+                                context = f"{context}\n\n{fresh}".strip()
+                                run.emit({"type": "stage", "stage": "reading"})
+                                runlog.log(
+                                    {
+                                        "type": "search_results",
+                                        "query": rewritten,
+                                        "run_id": run.run_id,
+                                        "chars": len(fresh),
+                                    }
+                                )
+                    except Exception as exc:  # noqa: BLE001 - search must not kill a run
+                        runlog.log(
+                            {
+                                "type": "search_error",
+                                "run_id": run.run_id,
+                                "error": f"{type(exc).__name__}: {exc}",
+                            }
+                        )
+
             orchestrator = AgentOrchestrator(
                 client=None,
                 settings=self.settings,
@@ -376,7 +446,6 @@ class AgentRuntime:
                 extra_context=context,
                 sampling=run.sampling,
             )
-            messages = self.store.context_messages(run.session_id)
             from core.attachments import multimodal_messages, recent_attachment_messages
 
             messages, stale = recent_attachment_messages(messages)

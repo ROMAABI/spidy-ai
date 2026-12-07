@@ -328,6 +328,10 @@ def test_agent_stream_round_trips_permission(web, monkeypatch: pytest.MonkeyPatc
     import core.agent_service as agent_service
 
     monkeypatch.setattr(agent_service, "AgentOrchestrator", FakeOrchestrator)
+    async def no_search(*_a, **_k):
+        return False, []
+
+    monkeypatch.setattr("core.orchestrator.decide_search", no_search)
 
     with _paired_client(base, server) as client:
         session_id = client.post("/api/sessions").json()["id"]
@@ -383,6 +387,10 @@ def test_agent_stream_injects_web_context(web, monkeypatch: pytest.MonkeyPatch) 
             yield AgentEvent("complete", "ok")
 
     monkeypatch.setattr(agent_service, "AgentOrchestrator", RecordingOrchestrator)
+    async def no_search(*_a, **_k):
+        return False, []
+
+    monkeypatch.setattr("core.orchestrator.decide_search", no_search)
 
     with _paired_client(base, server) as client:
         session_id = client.post("/api/sessions").json()["id"]
@@ -685,3 +693,43 @@ def test_research_fresh_quality(web, monkeypatch: pytest.MonkeyPatch) -> None:
         assert "page text" in read_data["context"]
         assert read_data["results"][0]["excerpt"] == "page text"
         assert read_data["results"][0]["date"] == "2025-11-01"
+
+
+def test_agent_stream_forces_fresh_context_for_vague_price(
+    web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, base, _store = web
+    import core.agent_service as agent_service
+    from core.agent import AgentEvent
+
+    seen_kwargs: list[dict] = []
+
+    class RecordingOrchestrator:
+        def __init__(self, **kwargs) -> None:  # type: ignore[no-untyped-def]
+            seen_kwargs.append(kwargs)
+
+        async def run(self, messages):  # type: ignore[no-untyped-def]
+            yield AgentEvent("complete", "ok")
+
+    monkeypatch.setattr(agent_service, "AgentOrchestrator", RecordingOrchestrator)
+    async def fake_decide(*_a, **_k):
+        return True, ["if any plan is here 449"]
+
+    async def fake_rewrite(*_a, **_k):
+        return "Jio family postpaid plan 449 India"
+
+    async def fake_search(*_a, **_k):
+        return "### Web search results\n1. Current Jio postpaid plan 449 details"
+
+    monkeypatch.setattr("core.orchestrator.decide_search", fake_decide)
+    monkeypatch.setattr("core.research.rewrite_query", fake_rewrite)
+    monkeypatch.setattr("core.research.search_context", fake_search)
+
+    with _paired_client(base, server) as client:
+        session_id = client.post("/api/sessions").json()["id"]
+        response = client.post(
+            "/api/agent",
+            json={"session_id": session_id, "message": "if any plan is here 449"},
+        )
+        assert response.status_code == 200
+        assert "### Web search results" in seen_kwargs[0]["extra_context"]
