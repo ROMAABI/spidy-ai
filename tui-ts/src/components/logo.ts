@@ -1,22 +1,23 @@
 /**
- * The landing wordmark: static ASCII art plus the colour rules that turn it
- * into a gradient logo. The art is generated with figlet ("ANSI Shadow") and
- * pasted here, so nothing depends on figlet at runtime.
+ * The landing wordmark: block-art interpretation of the SVG SPIDY logo from
+ * docs/design/spidy_ai_voice_assistant.html. It uses the design's per-letter
+ * rose -> magenta -> indigo gradient with a diagonal specular sweep.
  */
 
 import { parseColor, type ColorInput } from "@opentui/core"
 import { tint } from "../theme"
 
-/** Block-letter wordmark spelling SPIDY. */
+/** Chamfered block-letter wordmark spelling SPIDY (39 cells). */
 export const LOGO_ROWS: string[] = [
-  "█████ █████ █████ ████. ██..█",
-  "██... ██..█ ..█.. ██..█ ██..█",
-  "█████ █████ ..█.. ██..█ .███.",
-  "...██ ██... ..█.. ██..█ ..█..",
-  "█████ ██... █████ ████. ..█..",
+  "▄█████▀ ▄█████▀ ███████ ▄█████▀ ██   ██",
+  "███████ ███████   ███   ███████ ██   ██",
+  "██▀▀▀▀▀ ██████▀   ███   ███  ██  █████ ",
+  "▀▀█████ ██▀▀▀▀▀   ███   ███  ██   ███  ",
+  "███████ ██        ███   ███████   ███  ",
+  "▀█████▄ ██      ███████ ▀█████▄   ███  ",
 ]
 
-export const LOGO_WIDTH = 29
+export const LOGO_WIDTH = 39
 
 /** Narrow-terminal fallback: the same word in three rows of box drawing. */
 export const COMPACT_ROWS: string[] = [
@@ -27,7 +28,7 @@ export const COMPACT_ROWS: string[] = [
 
 export const COMPACT_WIDTH = 18
 
-export const TAGLINE = "local coding agent · offline"
+export const TAGLINE = "ai voice assistant · online"
 
 /** One-time shimmer: a highlight sweeping left to right. */
 export const SHIMMER_MS = 800
@@ -147,14 +148,15 @@ export interface LogoTheme {
 }
 
 /**
- * Build the coloured rows. The face glyphs carry a horizontal gradient from
- * the theme accent through the secondary colours; the extruded edges use the
- * same hue darkened towards the page background.
+ * Build the coloured rows. The face glyphs carry the design's horizontal
+ * rose -> magenta -> indigo gradient; the chamfered edges use the same hue
+ * darkened towards the page background.
  */
 export function logoRows(rows: string[], theme: LogoTheme): LogoRow[] {
   const width = Math.max(...rows.map((row) => row.length))
   const page = toHex(theme.page)
-  const anchors = [theme.accent, theme.info, theme.danger].map((color) => rgbToHsl(toRgb(color)))
+  const designColors = ["#f43f5e", "#c026d3", "#4f46e5"]
+  const anchors = designColors.map((color) => rgbToHsl(toRgb(color)))
   const arcs = [
     hueArc(anchors[0]!.h, anchors[1]!.h),
     hueArc(anchors[1]!.h, anchors[2]!.h),
