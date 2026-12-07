@@ -767,10 +767,13 @@ class _Handler(BaseHTTPRequestHandler):
 
         fast = match_fast_command(message)
         if fast is not None:
+            started_fast = time.perf_counter()
             try:
                 answer = asyncio.run(run_fast_command(fast))
             except Exception as exc:  # noqa: BLE001
                 answer = f"Could not run that: {exc}"
+            elapsed_fast = (time.perf_counter() - started_fast) * 1000
+            answer = f"{answer} · {elapsed_fast:.0f}ms"
             self.spidy.store.add_message(session_id, "user", message)
             self.spidy.store.add_message(session_id, "assistant", answer)
             self.emit({"type": "text", "content": answer})

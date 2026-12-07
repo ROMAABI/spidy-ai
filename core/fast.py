@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote_plus
 
 APP_COMMANDS = {
     "firefox": "firefox",
@@ -40,6 +41,7 @@ PROCESS_NAMES = {
 
 _URL_RE = re.compile(r"https?://[^\s]+", re.I)
 _OPEN_RE = re.compile(r"^(?:open|launch|start)\s+(.+)$", re.I)
+_YOUTUBE_RE = re.compile(r"^(?:play|watch)\s+(.+?)\s+(?:on|in)\s+youtube$", re.I)
 _CLOSE_RE = re.compile(r"^(?:close|kill|quit)\s+(.+)$", re.I)
 _VOLUME_RE = re.compile(r"^(?:(?:volume|sound)\s+)?(up|down|mute|unmute)$", re.I)
 _BRIGHT_RE = re.compile(r"^brightness\s+(up|down)$", re.I)
@@ -60,6 +62,7 @@ class FastCommand:
     shell: str
     label: str
     capture: bool = False
+    wait: bool = True
     args: list[str] = field(default_factory=list)
 
 
@@ -67,6 +70,12 @@ def match_fast_command(text: str) -> FastCommand | None:
     raw = (text or "").strip()
     if not raw:
         return None
+
+    yt = _YOUTUBE_RE.match(raw)
+    if yt:
+        query = yt.group(1).strip()
+        url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+        return FastCommand(shell=f"xdg-open {url!r}", label=f"Opening YouTube: {query}", wait=False)
 
     url = _URL_RE.search(raw)
     if url and (_OPEN_RE.match(raw) or raw.startswith("http")):
@@ -80,7 +89,7 @@ def match_fast_command(text: str) -> FastCommand | None:
         target = match.group(1).strip().lower()
         cmd = APP_COMMANDS.get(target)
         if cmd:
-            return FastCommand(shell=f"setsid {cmd} >/dev/null 2>&1 &", label=f"Opening {target}")
+            return FastCommand(shell=f"setsid {cmd} >/dev/null 2>&1 &", label=f"Opening {target}", wait=False)
         return None
 
     match = _CLOSE_RE.match(raw)
@@ -157,6 +166,8 @@ async def run_fast_command(command: FastCommand) -> str:
         stdout=asyncio.subprocess.PIPE if command.capture else asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
     )
+    if not command.wait:
+        return f"{command.label} (started)"
     out, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
     detail = out.decode("utf-8", errors="replace").strip() if command.capture else ""
     return f"{command.label}{': ' + detail if detail else ''}"

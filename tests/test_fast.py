@@ -18,6 +18,7 @@ from core.fast import FastCommand, match_fast_command, run_fast_command
         ("screenshot", "Screenshot saved"),
         ("lock screen", "Screen locked"),
         ("play", "play"),
+        ("play asta edit in youtube", "Opening YouTube: asta edit"),
     ],
 )
 def test_fast_commands_match(message: str, label: str) -> None:
