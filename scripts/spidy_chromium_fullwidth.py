@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 from core.tooling.browser import browser_call  # noqa: E402
-from spidy_chromium_play import resolve_url, wait_for_media  # noqa: E402
+from spidy_chromium_play import resolve_url, result_value, wait_for_media  # noqa: E402
 
 STATE = """() => {
   const v = document.querySelector('video');
@@ -135,14 +135,14 @@ async def main() -> int:
         print(f"Fullwidth not verified: {window}", file=sys.stderr)
         return 3
 
-    media = await browser_call("browser_evaluate", {"function": STATE})
+    media = result_value(await browser_call("browser_evaluate", {"function": STATE}))
     print(
         json.dumps(
             {
                 "playback": playback,
                 "mode": "fullscreen" if fullscreen else "fullwidth",
                 "window": window,
-                "media": media.strip(),
+                "media": media,
             },
             ensure_ascii=False,
         )

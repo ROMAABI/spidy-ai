@@ -28,6 +28,14 @@ PLAY = """() => {
 }"""
 
 CHECK = "() => Boolean(document.querySelector('video, audio'))"
+_RESULT_RE = re.compile(r"### Result\s*\n(.+?)(?:\n###|\Z)", re.S)
+
+
+def result_value(raw: str) -> str:
+    """Unwrap the Playwright MCP text envelope to the tool's real return value."""
+    match = _RESULT_RE.search(raw or "")
+    text = (match.group(1) if match else raw or "").strip()
+    return text.strip('"').strip()
 
 
 def resolve_url(target: str) -> str:
@@ -66,9 +74,11 @@ def resolve_url(target: str) -> str:
 async def wait_for_media() -> str:
     for _ in range(25):
         try:
-            result = await browser_call("browser_evaluate", {"function": CHECK})
-            if "true" in result.lower():
-                return await browser_call("browser_evaluate", {"function": PLAY})
+            result = result_value(await browser_call("browser_evaluate", {"function": CHECK}))
+            if result.lower() == "true":
+                return result_value(
+                    await browser_call("browser_evaluate", {"function": PLAY})
+                )
         except Exception:
             pass
         await asyncio.sleep(1)

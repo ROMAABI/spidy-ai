@@ -61,6 +61,15 @@ def test_fullwidth_command_uses_fullwidth_script() -> None:
     assert "spidy_chromium_play.py" in match_fast_command("play ottam song").shell
 
 
+def test_chromium_scripts_unwrap_mcp_result_envelope() -> None:
+    from scripts.spidy_chromium_play import result_value
+
+    raw = '### Result\n"playing"\n### Ran Playwright code\n```js\npaused\n```'
+    assert result_value(raw) == "playing"
+    assert result_value('### Result\ntrue\n### Page\n') == "true"
+    assert result_value("plain") == "plain"
+
+
 def test_normal_task_falls_through_to_agent() -> None:
     assert match_fast_command("refactor the parser and add tests") is None
     assert match_fast_command("tell me about me") is None
