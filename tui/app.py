@@ -46,6 +46,7 @@ from core.titles import suggest_title
 from core.tooling import build_default_registry
 from core.tools import WorkspaceTools, AGENT_SYSTEM_PROMPT
 from sessions.store import SessionStore, format_session_timestamp
+from tui.logo import SpidyLogo
 from tui.themes import THEMES, DEFAULT_THEME, Theme, get_theme, generate_all_themes_css
 
 
@@ -1102,8 +1103,7 @@ class SpidyTUI(App):
                 with Container(id="landing"):
                     with Vertical(id="landing-inner"):
                         with Vertical(id="landing-brand-box"):
-                            yield Static(f"◆  SPIDY", id="landing-brand-title")
-                            yield Static("Local AI, ready when you are.", id="landing-sub")
+                            yield SpidyLogo(id="landing-brand-title")
                         
                         with Horizontal(id="landing-suggestions"):
                             with Horizontal(id="sug-1", classes="sug-card"):

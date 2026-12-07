@@ -384,14 +384,6 @@ def generate_theme_css(theme: Theme) -> str:
         color: {theme.accent_primary};
     }}
 
-    {p} #landing-brand-title {{
-        color: {theme.text_primary};
-    }}
-
-    {p} #landing-sub {{
-        color: {theme.text_secondary};
-    }}
-
     {p} .sug-card {{
         background: {theme.bg_card};
         border: solid {theme.border};

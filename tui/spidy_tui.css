@@ -229,7 +229,7 @@ Screen {
 
 #landing-brand-title {
     text-style: bold;
-    height: 1;
+    height: auto;
     content-align: center middle;
 }
 
