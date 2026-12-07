@@ -204,14 +204,9 @@ def format_tool_result(name: str, result: str) -> str:
 
 def _load_operator_preamble() -> str:
     """Share the full-computer-operation contract with agent mode."""
-    path = Path(__file__).resolve().parent.parent / "UNFILTERED_SYSTEM_PROMPT.md"
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return ""
-    if "---" in lines:
-        lines = lines[lines.index("---") + 1 :]
-    return "\n".join(lines).strip()
+    from core.prompt import load_system_prompt
+
+    return load_system_prompt()
 
 
 AGENT_SYSTEM_PROMPT = _load_operator_preamble() + """

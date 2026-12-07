@@ -19,8 +19,7 @@ Hook it to REAL events (never fake progress):
     anim.set_phase(TOOL, "bash cat x")      # tool call running
     anim.end_turn()                         # done / error / Esc
 
-Run `python spidy_anim.py` for a live demo (needs textual), `--still` to print one frame,
-`--bench` to time the renderers.  Truecolor terminal required (falls back to nothing here,
+Run `python spidy_anim.py` to print one still frame, `--bench` to time the renderers.  Truecolor terminal required (falls back to nothing here,
 the app should show a plain spinner when NO_ANIMATION is set or truecolor is missing).
 """
 from __future__ import annotations
@@ -35,8 +34,15 @@ from functools import lru_cache
 from rich.style import Style
 from rich.text import Text
 
-# The canonical wordmark lives in tui/logo.py (exact 36-column art).
-from tui.logo import ASCII_LOGO as LOGO
+# Exact 36-column wordmark (kept in sync with tui-ts/src/components/logo.ts).
+LOGO = [
+    "███████╗██████╗ ██╗██████╗ ██╗   ██╗",
+    "██╔════╝██╔══██╗██║██╔══██╗╚██╗ ██╔╝",
+    "███████╗██████╔╝██║██║  ██║ ╚████╔╝ ",
+    "╚════██║██╔═══╝ ██║██║  ██║  ╚██╔╝  ",
+    "███████║██║     ██║██████╔╝   ██║   ",
+    "╚══════╝╚═╝     ╚═╝╚═════╝    ╚═╝   ",
+]
 
 # ----------------------------------------------------------------------------
 # Theme: every colour lives here. Change hues in this block only.
@@ -616,83 +622,6 @@ def render_dangling(S: WorkingState) -> Text:
 
 
 # ----------------------------------------------------------------------------
-# optional Textual widgets
-# ----------------------------------------------------------------------------
-try:  # pragma: no cover - UI glue
-    from textual.app import App, ComposeResult
-    from textual.widgets import Footer, Static
-
-    class _AnimWidget(Static):
-        DEFAULT_CSS = "_AnimWidget { width: auto; height: auto; }"
-        render_fn = staticmethod(lambda S: Text(""))
-
-        def __init__(self, anim: WorkingState, **kw) -> None:
-            super().__init__("", **kw)
-            self.anim = anim
-
-        def on_mount(self) -> None:
-            self.set_interval(1 / FPS, self._tick)
-
-        def _tick(self) -> None:
-            if not self.anim.active:
-                return
-            self.anim.advance()
-            self.update(type(self).render_fn(self.anim))
-
-    class SpiderScene(_AnimWidget):
-        render_fn = staticmethod(render_scene)
-
-    class SpidyLogo(_AnimWidget):
-        render_fn = staticmethod(render_logo)
-
-    class SilkBar(_AnimWidget):
-        render_fn = staticmethod(render_silk_bar)
-
-    class DanglingSpider(_AnimWidget):
-        render_fn = staticmethod(render_dangling)
-
-    class Demo(App):
-        CSS = "Screen { background: #0b0b0d; } Static { margin: 1 2; }"
-        BINDINGS = [
-            ("q", "quit", "quit"),
-            ("a", "auto", "auto"),
-            ("1", "phase(0)", "think"),
-            ("2", "phase(1)", "search"),
-            ("3", "phase(2)", "read"),
-            ("4", "phase(3)", "write"),
-            ("5", "phase(4)", "tool"),
-        ]
-
-        def compose(self) -> ComposeResult:
-            self.anim = WorkingState()
-            self.anim.begin_turn()
-            self.auto = True
-            yield SpiderScene(self.anim)
-            yield SpidyLogo(self.anim)
-            yield SilkBar(self.anim)
-            yield DanglingSpider(self.anim)
-            yield Footer()
-
-        def on_mount(self) -> None:
-            self.set_interval(1 / FPS, self._auto)
-
-        def _auto(self) -> None:
-            if self.auto:
-                self.anim.set_phase(int(self.anim.t / 70) % 4)
-
-        def action_phase(self, n: int) -> None:
-            self.auto = False
-            self.anim.set_phase(n, "bash cat /etc/os-release" if n == TOOL else None)
-
-        def action_auto(self) -> None:
-            self.auto = True
-
-    HAS_TEXTUAL = True
-except Exception:  # textual not installed: renderers still work
-    HAS_TEXTUAL = False
-
-
-# ----------------------------------------------------------------------------
 # CLI: demo / still / bench
 # ----------------------------------------------------------------------------
 def _still() -> None:
@@ -728,7 +657,5 @@ def _bench() -> None:
 if __name__ == "__main__":
     if "--bench" in sys.argv:
         _bench()
-    elif "--still" in sys.argv or not HAS_TEXTUAL or os.environ.get("NO_ANIMATION"):
-        _still()
     else:
-        Demo().run()
+        _still()

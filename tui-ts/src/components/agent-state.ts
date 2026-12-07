@@ -1,6 +1,6 @@
 import { createMemo, type Accessor } from "solid-js"
 import type { Message, Part, SearchState } from "../chat"
-import type { AgentPhase } from "./pacman"
+import type { SpiderPhase as AgentPhase } from "./spider"
 
 export interface AgentExecutionState {
   phase: AgentPhase

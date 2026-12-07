@@ -74,13 +74,10 @@ In this chat mode you answer directly, without tools. The same app has an agent 
 
 
 def _system_prompt() -> str:
-    """Reuse the TUI's prompt without importing Textual at module load."""
-    try:
-        from tui.app import SYSTEM_PROMPT
+    """Load the canonical operating prompt for chat mode."""
+    from core.prompt import load_system_prompt
 
-        return SYSTEM_PROMPT
-    except Exception:  # noqa: BLE001 - the server must work without the TUI
-        return CHAT_SYSTEM_PROMPT
+    return load_system_prompt()
 
 
 _SMALLTALK_RE = re.compile(

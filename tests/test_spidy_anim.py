@@ -1,30 +1,14 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from rich.text import Text
 
-import sessions.store as store_module
 import spidy_anim as anim
-from config.settings import Settings
-from tui.app import SpidyTUI
-from tui.logo import ASCII_LOGO
 
 
-@pytest.fixture()
-def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    monkeypatch.setenv("SPIDY_BASE_URL", "http://127.0.0.1:1")
-    monkeypatch.setenv("SPIDY_MODEL", "test-model")
-    monkeypatch.setenv("SPIDY_WORKSPACE", str(tmp_path))
-    monkeypatch.setattr(store_module, "data_dir", lambda: tmp_path / "spidy")
-    return Settings.load()
-
-
-def test_wordmark_comes_from_single_source() -> None:
-    assert anim.LOGO is ASCII_LOGO
+def test_wordmark_is_exact() -> None:
+    assert anim.LOGO[0] == "███████╗██████╗ ██╗██████╗ ██╗   ██╗"
+    assert all(len(row) == 36 for row in anim.LOGO)
 
 
 def test_working_state_follows_real_events() -> None:
@@ -57,13 +41,3 @@ def test_all_renderers_produce_text_for_every_phase(renderer) -> None:
         rendered = renderer(state)
         assert isinstance(rendered, Text)
         assert rendered.plain.strip()
-
-
-@pytest.mark.asyncio
-async def test_tui_has_silk_bars_and_starts_inactive(app_env: Settings) -> None:
-    app = SpidyTUI(app_env)
-    async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        assert app.query_one("#landing-silk-bar") is not None
-        assert app.query_one("#chat-silk-bar") is not None
-        assert app.working_anim.active is False

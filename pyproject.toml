@@ -6,7 +6,6 @@ dependencies = [
   "httpx",
   "platformdirs",
   "rich",
-  "textual",
   "typer",
 ]
 
@@ -14,4 +13,4 @@ dependencies = [
 spidy = "app.cli:app"
 
 [tool.setuptools.packages.find]
-include = ["app*", "config*", "core*", "models*", "sessions*", "tui*", "utils*"]
+include = ["app*", "config*", "core*", "models*", "sessions*", "utils*"]

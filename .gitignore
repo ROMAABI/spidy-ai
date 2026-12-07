@@ -27,3 +27,6 @@ tui-ts/node_modules/
 
 # OpenTUI first-install stamp
 tui-ts/.deps-stamp
+
+# Playwright MCP screenshots
+.playwright-mcp/

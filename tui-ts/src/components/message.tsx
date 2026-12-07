@@ -8,7 +8,7 @@ import type { Message, Part } from "../chat"
 import { colors } from "../theme"
 import { clockTime, formatNumber, formatSeconds } from "../format"
 import { MarkdownView, PlainView } from "./markdown"
-import { PacManHeaderSpinner, type AgentPhase } from "./pacman"
+import { SpiderHeaderSpinner, type SpiderPhase as AgentPhase } from "./spider"
 
 function summarizeArgs(args: Record<string, unknown>): string {
   const preferred = ["command", "path", "file_path", "pattern", "query", "url", "name", "prompt"]
@@ -255,7 +255,7 @@ export function MessageCard(props: {
               </text>
               <text style={{ fg: colors().faint }}>{clockTime(props.message.createdAt)}</text>
               <Show when={props.streaming}>
-                <PacManHeaderSpinner
+                <SpiderHeaderSpinner
                   phase={currentPhase()}
                   elapsed={props.elapsed ?? props.message.elapsed ?? 0}
                 />

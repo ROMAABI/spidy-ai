@@ -30,7 +30,7 @@ assumed. Spidy must still discover tools at runtime — integrations can change.
    that no debug bridge exists (for example: "no CDP endpoint on 127.0.0.1:9222").
 
 The operating contract for this behavior lives in `UNFILTERED_SYSTEM_PROMPT.md`
-and is loaded by both chat mode (`tui/app.py`) and agent mode (`core/tools.py`).
+and is loaded by chat mode (`core/prompt.py`) and agent mode (`core/tools.py`).
 
 The agent registry (`core/tooling/`) exposes these integrations as tools:
 `browser_*` (persistent Playwright MCP bridge, separate Chromium), `zen_tabs`

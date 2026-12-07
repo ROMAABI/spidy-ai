@@ -1,4 +1,4 @@
-import { PacManCorridorBar, type AgentPhase } from "./pacman"
+import { SpiderCorridorBar, type SpiderPhase as AgentPhase } from "./spider"
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
 import type { KeyEvent, TextareaRenderable } from "@opentui/core"
@@ -432,7 +432,7 @@ export function Composer(props: {
           </>
         }
       >
-        <PacManCorridorBar
+        <SpiderCorridorBar
           phase={props.phase ?? "thinking"}
           elapsed={props.elapsed ?? 0}
           width={props.width}

@@ -7,7 +7,7 @@ import {
   LOGO_WIDTH,
   TAGLINE,
 } from "./logo"
-import { PacManLogoWave } from "./pacman"
+import { SpiderLogoWave } from "./spider"
 
 /**
  * Gemini-style home canvas: the colourful wordmark with Pac-Man wave,
@@ -35,7 +35,7 @@ export function Landing(props: { children: unknown }) {
         paddingRight={2}
       >
         <Show when={size() !== "plain"} fallback={<Text>SPIDY</Text>}>
-          <PacManLogoWave
+          <SpiderLogoWave
             rows={size() === "full" ? LOGO_ROWS : COMPACT_ROWS}
             phase="thinking"
           />
