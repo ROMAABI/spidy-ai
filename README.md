@@ -10,6 +10,8 @@
 [![Search](https://img.shields.io/badge/search-SearXNG_RAG-cyan?style=for-the-badge)](#-web-search--rag-pipeline)
 [![Themes](https://img.shields.io/badge/themes-7_built--in-blueviolet?style=for-the-badge)](#-themes)
 
+> Operating contract: [UNFILTERED_SYSTEM_PROMPT.md](UNFILTERED_SYSTEM_PROMPT.md) · Verified capability baseline: [docs/CAPABILITY_AUDIT.md](docs/CAPABILITY_AUDIT.md)
+
 ---
 
 ## Why SPIDY? Why is it useful?

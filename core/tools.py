@@ -202,7 +202,21 @@ def format_tool_result(name: str, result: str) -> str:
     return f"<tool_response name=\"{name}\">\n{result}\n</tool_response>"
 
 
-AGENT_SYSTEM_PROMPT = """# OMNIDEV — ADVANCED MULTI-ROLE SOFTWARE ENGINEERING AGENT
+def _load_operator_preamble() -> str:
+    """Share the full-computer-operation contract with agent mode."""
+    path = Path(__file__).resolve().parent.parent / "UNFILTERED_SYSTEM_PROMPT.md"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    if "---" in lines:
+        lines = lines[lines.index("---") + 1 :]
+    return "\n".join(lines).strip()
+
+
+AGENT_SYSTEM_PROMPT = _load_operator_preamble() + """
+
+# OMNIDEV — ADVANCED MULTI-ROLE SOFTWARE ENGINEERING AGENT
 
 ## 1. SYSTEM IDENTITY AND PERSONA
 
