@@ -34,6 +34,7 @@ def test_media_command_uses_chromium_bridge() -> None:
     assert "mpv" not in command.shell
     assert "xdg-open" not in command.shell
     assert match_fast_command("play lo-fi on spotify") is not None
+    assert match_fast_command("play ottam song") is not None
 
 
 def test_normal_task_falls_through_to_agent() -> None:

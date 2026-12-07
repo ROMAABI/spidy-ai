@@ -50,6 +50,7 @@ _PLAYER_RE = re.compile(
     r"^(play|pause|playpause|next track|previous track|prev track|now playing|what.s playing)$",
     re.I,
 )
+_PLAY_SONG_RE = re.compile(r"^play\s+(.+?)(?:\s+song)?$", re.I)
 _STAT_RE = re.compile(
     r"^(how.s my |what.s my |show me |get )?(ram|memory|battery|disk|cpu|uptime|ip address|ip)$",
     re.I,
@@ -162,6 +163,16 @@ def match_fast_command(text: str) -> FastCommand | None:
             shell=shell,
             label=action,
             capture=action.startswith("now") or "playing" in action,
+        )
+
+    match = _PLAY_SONG_RE.match(raw)
+    if match:
+        query = match.group(1).strip()
+        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_play.py"
+        return FastCommand(
+            shell=f"setsid {str(script)!r} {shlex.quote(query + ' on youtube')} >/dev/null 2>&1 &",
+            label=f"Playing in Chromium: {query}",
+            wait=False,
         )
 
     match = _STAT_RE.match(raw)
