@@ -33,7 +33,12 @@ The operating contract for this behavior lives in `UNFILTERED_SYSTEM_PROMPT.md`
 and is loaded by both chat mode (`tui/app.py`) and agent mode (`core/tools.py`).
 
 The agent registry (`core/tooling/`) exposes these integrations as tools:
-`browser_*` (persistent Playwright MCP bridge), `gui_*` (ydotool), `window_*`
-(hyprctl), `gui_screenshot` (grim), and `process_*` / `system_info`. Chat mode
-still runs the NIM brain through `NativeToolProvider`; agent mode uses the
-registry above.
+`browser_*` (persistent Playwright MCP bridge, separate Chromium), `zen_tabs`
+(Firefox RDP `listTabs` against the user's running Zen session on port 6000),
+`gui_*` (ydotool), `window_*` (hyprctl), `gui_screenshot` (grim), and
+`process_*` / `system_info`. Chat mode still runs the NIM brain through
+`NativeToolProvider`; agent mode uses the registry above.
+
+To activate `zen_tabs`: in Zen's `about:config` set `devtools.chrome.enabled=true`
+(`devtools.debugger.remote-enabled` is already true), then open the Browser
+Toolbox (Ctrl+Alt+Shift+I). That starts the DevTools server on port 6000.

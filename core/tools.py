@@ -243,7 +243,9 @@ When the user mentions a browser, tabs, a website, or something they saw or aske
 
 1. Call `browser_tabs(action="list")` FIRST and report only the tabs that tool actually returns.
 2. The `browser_*` tools drive a SEPARATE controlled Chromium instance. They cannot see tabs
-   in the user's existing Firefox/Zen session. If the user means Zen, say that plainly.
+   in the user's existing Firefox/Zen session. If the user means Zen, call `zen_tabs` (it reads
+   the real Zen session over the DevTools server). If `zen_tabs` reports that the server is not
+   enabled, say exactly that and give the enable steps — never substitute Playwright tabs.
 3. Do NOT run `ps`, `netstat`, `lsof`, `/proc` inspection, or window-list guessing to infer
    browser tabs. `window_list` only shows desktop windows, never browser tabs.
 4. If the user needs their existing browser bridged, explain that it requires enabling a

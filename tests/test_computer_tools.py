@@ -118,3 +118,59 @@ def test_browser_and_gui_auto_allowed() -> None:
     readonly = PermissionManager(mode="readonly")
     assert readonly.evaluate("browser", "*").effect == "deny"
     assert readonly.evaluate("gui", "*").effect == "deny"
+
+
+@pytest.mark.asyncio
+async def test_zen_tabs_reads_real_rdp_reply(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.tooling import zen
+
+    sent: list[str] = []
+
+    class FakeSocket:
+        async def send(self, payload: str) -> None:
+            sent.append(payload)
+
+        async def recv(self) -> str:
+            return json.dumps(
+                {
+                    "from": "root",
+                    "tabs": [
+                        {"title": "Mail", "url": "https://mail.example", "actor": "1"},
+                        {"title": "Docs", "url": "https://docs.example", "actor": "2"},
+                    ],
+                    "selected": 1,
+                }
+            )
+
+        async def close(self) -> None:
+            pass
+
+    async def fake_connect(port: int = 6000):
+        return FakeSocket()
+
+    monkeypatch.setattr(zen, "_connect", fake_connect)
+    result = await zen.zen_tabs(ctx, {})
+
+    assert result.ok is True
+    assert result.metadata["count"] == 2
+    assert "Mail — https://mail.example" in result.output
+    assert "Docs — https://docs.example" in result.output
+    assert json.loads(sent[0]) == {"to": "root", "type": "listTabs"}
+
+
+@pytest.mark.asyncio
+async def test_zen_tabs_reports_missing_server(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.tooling import zen
+
+    async def fake_connect(port: int = 6000):
+        raise RuntimeError("Cannot reach Zen's DevTools server")
+
+    monkeypatch.setattr(zen, "_connect", fake_connect)
+    result = await zen.zen_tabs(ctx, {})
+
+    assert result.ok is False
+    assert "DevTools server" in result.output

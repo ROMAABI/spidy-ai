@@ -19,6 +19,7 @@ from core.tooling.types import (
     boolean_prop,
 )
 from core.tooling.web import web_tools
+from core.tooling.zen import zen_tools
 
 __all__ = [
     "ToolContext",
@@ -37,6 +38,7 @@ __all__ = [
     "shell_tools",
     "string_prop",
     "web_tools",
+    "zen_tools",
 ]
 
 
@@ -46,6 +48,7 @@ def build_default_registry(
     include_web: bool = True,
     include_computer: bool = True,
     include_browser: bool = True,
+    include_zen: bool = True,
 ) -> ToolRegistry:
     registry = ToolRegistry()
     registry.register_all(filesystem_tools())
@@ -59,4 +62,6 @@ def build_default_registry(
         registry.register_all(computer_tools())
     if include_browser:
         registry.register_all(browser_tools())
+    if include_zen:
+        registry.register_all(zen_tools())
     return registry
