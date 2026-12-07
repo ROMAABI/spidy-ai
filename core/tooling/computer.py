@@ -249,7 +249,7 @@ def computer_tools() -> list[ToolSpec]:
         ),
         ToolSpec(
             name="window_list",
-            description="List open Hyprland windows with ids, workspace, class, and title.",
+            description="List open Hyprland windows (desktop windows only, NOT browser tabs). Use browser_tabs for browser tabs.",
             parameters=object_schema({}),
             handler=window_list,
             permission="gui",

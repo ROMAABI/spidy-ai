@@ -224,7 +224,7 @@ def browser_tools() -> list[ToolSpec]:
     simple: list[tuple[str, str, dict[str, Any], list[str]]] = [
         (
             "browser_tabs",
-            "List, open, select, or close browser tabs. Use action='list' to discover real tabs first.",
+            "List, open, select, or close tabs in Spidy's own controlled Chromium. Use action='list' FIRST for any browser request. This cannot see the user's existing Firefox/Zen tabs.",
             object_schema(
                 {
                     "action": string_prop("list | new | select | close", enum=["list", "new", "select", "close"]),
