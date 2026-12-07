@@ -128,6 +128,11 @@ export function useChat() {
   const ttsRef = useRef(ttsEnabled);
   ttsRef.current = ttsEnabled;
 
+  const ttsBuffer = useRef("");
+  const ttsQueue = useRef<string[]>([]);
+  const ttsPlaying = useRef(false);
+  const ttsTurn = useRef(0);
+
   const speak = useCallback(async (text: string) => {
     if (!ttsRef.current || !text.trim()) return;
     try {
@@ -140,14 +145,66 @@ export function useChat() {
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
+      await new Promise<void>((resolve) => {
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        void audio.play().catch(() => resolve());
+      });
     } catch {
       // Voice is optional; the text reply is already visible.
     }
   }, []);
 
-  const toggleTts = useCallback(() => setTtsEnabled((value) => !value), []);
+  const drainTts = useCallback(async (turn: number) => {
+    if (ttsPlaying.current) return;
+    ttsPlaying.current = true;
+    while (ttsQueue.current.length && turn === ttsTurn.current && ttsRef.current) {
+      const sentence = ttsQueue.current.shift() ?? "";
+      if (sentence.trim()) await speak(sentence);
+    }
+    ttsPlaying.current = false;
+  }, [speak]);
+
+  const feedTts = useCallback((chunk: string) => {
+    if (!ttsRef.current || !chunk) return;
+    ttsBuffer.current += chunk;
+    const pieces = ttsBuffer.current.split(/(?<=[.!?।\n])\s+/);
+    if (pieces.length > 1) {
+      for (const piece of pieces.slice(0, -1)) {
+        if (piece.trim()) ttsQueue.current.push(piece.trim());
+      }
+      ttsBuffer.current = pieces[pieces.length - 1] ?? "";
+      void drainTts(ttsTurn.current);
+    }
+  }, [drainTts]);
+
+  const flushTts = useCallback(() => {
+    if (ttsBuffer.current.trim()) ttsQueue.current.push(ttsBuffer.current.trim());
+    ttsBuffer.current = "";
+    void drainTts(ttsTurn.current);
+  }, [drainTts]);
+
+  const resetTts = useCallback(() => {
+    ttsTurn.current += 1;
+    ttsBuffer.current = "";
+    ttsQueue.current = [];
+    ttsPlaying.current = false;
+  }, []);
+
+  const toggleTts = useCallback(() => {
+    setTtsEnabled((value) => {
+      const next = !value;
+      ttsRef.current = next;
+      if (!next) resetTts();
+      return next;
+    });
+  }, [resetTts]);
   const abortRef = useRef<AbortController | null>(null);
   const streamingRef = useRef(false);
   const serverRef = useRef<ServerInfo | null>(null);
@@ -525,6 +582,7 @@ export function useChat() {
       const text = raw.trim();
       if (!text || streamingRef.current || !activeSession) return;
       if (runCommand(text)) return;
+      resetTts();
 
       const useServer = serverRef.current !== null;
       const sessionId = activeSession.id;
@@ -583,6 +641,7 @@ export function useChat() {
 
       const onToken = (token: string) => {
         if (firstAt === null) firstAt = performance.now();
+        feedTts(token);
         content += token;
         tokens += 1;
         patchMessage(sessionId, assistantId, (message) => ({ ...message, content }));
@@ -641,8 +700,9 @@ export function useChat() {
           tokPerSec: finalCount / Math.max(elapsed - ttft, 0.001),
         }));
         if (useServer) refreshTitles();
-        void speak(content);
+        flushTts();
       } catch (error) {
+        resetTts();
         const aborted = error instanceof DOMException && error.name === "AbortError";
         if (aborted) {
           patchMessage(sessionId, assistantId, (message) => ({
@@ -673,13 +733,16 @@ export function useChat() {
       runCommand,
       state.model,
       state.userName,
-      speak,
+      feedTts,
+      flushTts,
+      resetTts,
     ],
   );
 
   const stop = useCallback(() => {
+    resetTts();
     abortRef.current?.abort();
-  }, []);
+  }, [resetTts]);
 
   const accent: AccentPreset =
     ACCENTS.find((item) => item.id === state.accentId) ?? ACCENTS[0];

@@ -287,6 +287,11 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     setWebsearch(!websearch())
   }
 
+  let ttsBuffer = ""
+  const ttsQueue: string[] = []
+  let ttsPlaying = false
+  let ttsTurn = 0
+
   async function speak(text: string): Promise<void> {
     if (!tts() || !text.trim()) return
     try {
@@ -296,18 +301,57 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
       const { join } = await import("node:path")
       const target = join(tmpdir(), `spidy-tts-${Date.now()}.mp3`)
       writeFileSync(target, data)
-      Bun.spawn(["mpv", "--no-video", "--really-quiet", target], {
+      const player = Bun.spawn(["mpv", "--no-video", "--really-quiet", target], {
         stdout: "ignore",
         stderr: "ignore",
       })
+      await player.exited
     } catch {
       // Voice is optional; the written reply is already in the transcript.
     }
   }
 
+  async function drainTts(turn: number): Promise<void> {
+    if (ttsPlaying) return
+    ttsPlaying = true
+    while (ttsQueue.length && turn === ttsTurn && tts()) {
+      const sentence = ttsQueue.shift()!
+      if (sentence.trim()) await speak(sentence)
+    }
+    ttsPlaying = false
+  }
+
+  /** Feed streamed tokens; speak complete sentences while the model keeps writing. */
+  function feedTts(chunk: string): void {
+    if (!tts() || !chunk) return
+    ttsBuffer += chunk
+    const pieces = ttsBuffer.split(/(?<=[.!?।\n])\s+/)
+    if (pieces.length > 1) {
+      for (const piece of pieces.slice(0, -1)) {
+        if (piece.trim()) ttsQueue.push(piece.trim())
+      }
+      ttsBuffer = pieces[pieces.length - 1] ?? ""
+      void drainTts(ttsTurn)
+    }
+  }
+
+  function flushTts(): void {
+    if (ttsBuffer.trim()) ttsQueue.push(ttsBuffer.trim())
+    ttsBuffer = ""
+    void drainTts(ttsTurn)
+  }
+
+  function resetTts(): void {
+    ttsTurn += 1
+    ttsBuffer = ""
+    ttsQueue.length = 0
+    ttsPlaying = false
+  }
+
   function toggleTts(): void {
     const next = !tts()
     setTts(next)
+    if (!next) resetTts()
     setNotice(`Voice: ${next ? "ON (Tamil Pallavi)" : "OFF"}`)
   }
 
@@ -910,6 +954,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     if (!turn) return
     if (!explicitAtts) clearAttachments()
     const { sessionId, assistantId, startedAt } = turn
+    resetTts()
     let firstAt: number | null = null
     let tokens = 0
     let content = ""
@@ -936,6 +981,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
           },
           onToken: (token) => {
             if (firstAt === null) firstAt = performance.now()
+            feedTts(token)
             content += token
             tokens += 1
             const elapsed = (performance.now() - startedAt) / 1000
@@ -971,8 +1017,9 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
         return memoryFallback ? markMemoryFallback(patched) : patched
       })
       void refreshTitles()
-      void speak(content)
+      flushTts()
     } catch (error) {
+      resetTts()
       applyFailure(sessionId, assistantId, error, content, false)
     } finally {
       finishTurn()
@@ -985,6 +1032,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     if (!turn) return
     if (!explicitAtts) clearAttachments()
     const { sessionId, assistantId, startedAt } = turn
+    resetTts()
     let firstAt: number | null = null
     let tokens = 0
     let genMs = 0
@@ -1033,6 +1081,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
                 const chunk = typeof event.content === "string" ? event.content : ""
                 if (!chunk) break
                 if (firstAt === null) firstAt = performance.now()
+                feedTts(chunk)
                 tokens += 1
                 setLive({
                   tokens,
@@ -1179,13 +1228,9 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
       finishTurn()
       await reconcile(sessionId)
       void refreshTitles()
-      if (!failure && !stopped) {
-        const finished = sessions()
-          .find((session) => session.id === sessionId)
-          ?.messages.find((message) => message.id === assistantId)
-        void speak(finished?.content ?? "")
-      }
+      if (!failure && !stopped) flushTts()
     } catch (error) {
+      resetTts()
       const aborted = stopped || wasStopped(error)
       applyFailure(sessionId, assistantId, error, "", aborted)
       finishTurn()
@@ -1280,6 +1325,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
   }
 
   function stop(): void {
+    resetTts()
     userStopped = true
     clearQueue()
     const current = runId()

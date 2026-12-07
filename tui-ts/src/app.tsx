@@ -243,9 +243,18 @@ export function App(props: { chat: Chat }) {
     }
 
     const ctrl = key.ctrl === true
+    const alt = (key as { alt?: boolean; meta?: boolean }).alt === true
+      || (key as { alt?: boolean; meta?: boolean }).meta === true
     const name = key.name
     const composer = composerState
     if (name !== "r") setSidebarPicked(false)
+
+    if (alt && name === "s") {
+      key.preventDefault()
+      props.chat.toggleTts()
+      flash(props.chat.tts() ? "Voice ON — Tamil Pallavi" : "Voice OFF")
+      return
+    }
 
     if (leader()) {
       key.preventDefault()
