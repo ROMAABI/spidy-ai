@@ -24,7 +24,7 @@ def test_profile_is_injected_into_system_prompt(
 
     result = prompt.load_system_prompt()
 
-    assert "Persistent user profile" in result
+    assert "Internal user memory" in result
     assert "as of 2026-12-31" in result
     assert "User Profile: Abi" in result
     assert "Cuddalore" in result
@@ -39,4 +39,4 @@ def test_missing_profile_is_harmless(
     monkeypatch.setattr(prompt, "config_dir", lambda: tmp_path)
 
     assert prompt.load_user_profile() == ""
-    assert "Persistent user profile" not in prompt.load_system_prompt()
+    assert "Internal user memory" not in prompt.load_system_prompt()
