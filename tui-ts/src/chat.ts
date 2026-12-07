@@ -1,6 +1,10 @@
 /** Chat state for the TUI: sessions, streaming and metrics over the server API. */
 
+import { writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createMemo, createSignal } from "solid-js"
+import { TtsPlayer } from "./tts"
 import {
   SpidyClient,
   PairingError,
@@ -288,38 +292,16 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
   }
 
   let ttsBuffer = ""
-  const ttsQueue: string[] = []
-  let ttsPlaying = false
-  let ttsTurn = 0
-
-  async function speak(text: string): Promise<void> {
-    if (!tts() || !text.trim()) return
-    try {
-      const data = await client.speak(text)
-      const { writeFileSync } = await import("node:fs")
-      const { tmpdir } = await import("node:os")
-      const { join } = await import("node:path")
-      const target = join(tmpdir(), `spidy-tts-${Date.now()}.mp3`)
-      writeFileSync(target, data)
-      const player = Bun.spawn(["mpv", "--no-video", "--really-quiet", target], {
+  const ttsPlayer = new TtsPlayer(
+    (text, signal) => client.speak(text, undefined, signal),
+    (path, data) => writeFileSync(path, data),
+    (path) =>
+      Bun.spawn(["mpv", "--no-video", "--really-quiet", path], {
         stdout: "ignore",
         stderr: "ignore",
-      })
-      await player.exited
-    } catch {
-      // Voice is optional; the written reply is already in the transcript.
-    }
-  }
-
-  async function drainTts(turn: number): Promise<void> {
-    if (ttsPlaying) return
-    ttsPlaying = true
-    while (ttsQueue.length && turn === ttsTurn && tts()) {
-      const sentence = ttsQueue.shift()!
-      if (sentence.trim()) await speak(sentence)
-    }
-    ttsPlaying = false
-  }
+      }),
+    () => join(tmpdir(), `spidy-tts-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`),
+  )
 
   /** Feed streamed tokens; speak complete sentences while the model keeps writing. */
   function feedTts(chunk: string): void {
@@ -328,24 +310,20 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     const pieces = ttsBuffer.split(/(?<=[.!?।\n])\s+/)
     if (pieces.length > 1) {
       for (const piece of pieces.slice(0, -1)) {
-        if (piece.trim()) ttsQueue.push(piece.trim())
+        if (piece.trim()) void ttsPlayer.enqueue(piece.trim())
       }
       ttsBuffer = pieces[pieces.length - 1] ?? ""
-      void drainTts(ttsTurn)
     }
   }
 
   function flushTts(): void {
-    if (ttsBuffer.trim()) ttsQueue.push(ttsBuffer.trim())
+    if (ttsBuffer.trim()) void ttsPlayer.enqueue(ttsBuffer.trim())
     ttsBuffer = ""
-    void drainTts(ttsTurn)
   }
 
   function resetTts(): void {
-    ttsTurn += 1
     ttsBuffer = ""
-    ttsQueue.length = 0
-    ttsPlaying = false
+    ttsPlayer.stop()
   }
 
   function toggleTts(): void {

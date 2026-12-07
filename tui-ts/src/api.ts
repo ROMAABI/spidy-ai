@@ -372,11 +372,12 @@ export class SpidyClient {
   }
 
   /** Synthesize spoken audio for a completed reply (Tamil Pallavi by default). */
-  async speak(text: string, voice?: string): Promise<Uint8Array> {
+  async speak(text: string, voice?: string, signal?: AbortSignal): Promise<Uint8Array> {
     const response = await fetch(`${this.base}/api/tts`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({ text, ...(voice ? { voice } : {}) }),
+      signal,
     })
     if (!response.ok) {
       const detail = await response.text().catch(() => "")
