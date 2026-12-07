@@ -13,21 +13,21 @@ assumed. Spidy must still discover tools at runtime — integrations can change.
 | 1 | Operating system access | **AVAILABLE** | Full shell on Arch Linux; `uid=1000(spix)` with `wheel`, `docker`, `input`, `adbusers` groups. |
 | 2 | Filesystem permissions | **AVAILABLE** | Shell reads/writes anywhere the user can; `/home` writable, 275 GB free. The `filesystem` MCP server is restricted to its allowed directories, but the shell is not. |
 | 3 | Shell execution | **AVAILABLE** | Command execution, scripts, `ps` (345 processes), `systemctl --user`, `hyprctl`. |
-| 4 | Browser automation | **REQUIRES CONFIGURATION** | Playwright MCP is configured (`npx -y @playwright/mcp`) but fails at startup: `Chromium distribution 'chrome' is not found at /opt/google/chrome/chrome`. Only `/usr/bin/chromium` is installed; the running browser is Zen (Firefox-based) at `/opt/zen-browser-bin/zen-bin`. Fix: add `--browser=chromium` (or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`) to the MCP command, or run `npx playwright install chrome`, then restart the session. |
-| 5 | Current browser tab access | **NOT AVAILABLE** | `browser_tabs(list)` could not initialize, so no tab count/title/URL was obtained. No CDP endpoint is listening. Do not invent tab data. |
+| 4 | Browser automation | **AVAILABLE** | Fixed 2026-12-07: `~/.config/opencode/opencode.json` now passes `--browser chromium --executable-path /usr/bin/chromium` to `@playwright/mcp` (`playwright install chrome` is Ubuntu/Debian-only). Verified: `browser_tabs(list)` returned one real tab, `about:blank`. This is a **separate controlled Chromium instance**, not the running Zen browser. |
+| 5 | Current browser tab access (Zen) | **NOT AVAILABLE** | Only the automation browser's tabs can be listed. No integration exposes Zen's open tabs, titles, or URLs; no CDP endpoint is listening. Do not invent tab data. |
 | 6 | Browser window management | **PARTIALLY AVAILABLE** | `hyprctl clients` lists 5 windows, including `Give Spidy Access Prompt — Zen Browser`, `Spotube`, and `OC | Arch Linux cleanup auditor`. hyprctl can focus/close/move windows, but cannot control Zen's tabs. |
-| 7 | Playwright / CDP | **REQUIRES CONFIGURATION** | Playwright MCP broken as above. `list_browser_targets(http://127.0.0.1:9222)` returned `provider_unavailable / endpoint_unreachable`; no 9222 listener. Enable by launching Chromium with `--remote-debugging-port=9222` (or enabling Firefox/Zen remote debugging) and pointing the CDP tool at that endpoint. |
-| 8 | MCP server connections | **AVAILABLE** | Configured in `~/.config/opencode/opencode.json`: `rea`, `mongodb`, `filesystem`, `playwright` (broken), `github`, `gh_grep`, `astra-voice`, `ghidra`, `ida-pro`. Built-ins: `automation`, `opencode`, image/video generation. GitHub PAT auth and NVIDIA NIM key resolution were exercised successfully. No TTS/voice-output tool is exposed. |
+| 7 | Playwright / CDP | **PARTIALLY AVAILABLE** | Playwright MCP works without CDP against its own Chromium. CDP remains **REQUIRES CONFIGURATION** for Zen: no listener on `127.0.0.1:9222` (`provider_unavailable`). Launch Chromium with `--remote-debugging-port=9222` for CDP; Firefox/Zen needs its own bridge (Playwright's `--extension` supports Edge/Chrome only). |
+| 8 | MCP server connections | **AVAILABLE** | Configured in `~/.config/opencode/opencode.json`: `rea`, `mongodb`, `filesystem`, `playwright` (fixed), `github`, `gh_grep`, `astra-voice`, `ghidra`, `ida-pro`. Built-ins: `automation`, `opencode`, image/video generation. GitHub PAT auth and NVIDIA NIM key resolution were exercised successfully. No TTS/voice-output tool is exposed. |
 | 9 | Desktop GUI automation | **PARTIALLY AVAILABLE** | `grim` captured a 1920×1080 PNG; `import` available. `ydotool` is installed but no daemon socket is configured (`YDOTOOL_SOCKET` unset, no socket found) — start `ydotool daemon` and set the env var. `xdotool`, `wmctrl`, `scrot`, `xclip` are missing; `wl-copy` is present. AT-SPI bus is running, but Python `pyatspi` is not installed. |
 | 10 | Application and process management | **AVAILABLE** | Launch/inspect/kill processes, user systemd units, window management via `hyprctl`. |
-| 11 | Missing permissions / integrations | **REQUIRES CONFIGURATION** | (a) Browser control: fix Playwright MCP or install Chrome; (b) tab-level CDP access: start a debug-enabled browser and expose its endpoint; (c) keyboard/mouse injection: start ydotool daemon + `YDOTOOL_SOCKET`; (d) accessibility tree: install `pyatspi`; (e) voice output: no TTS integration exists. |
+| 11 | Missing permissions / integrations | **REQUIRES CONFIGURATION** | (a) Zen tab-level access: no CDP/debug bridge exists; (b) keyboard/mouse injection: start ydotool daemon + `YDOTOOL_SOCKET`; (c) accessibility tree: install `pyatspi`; (d) voice output: no TTS integration exists. |
 
 ## What must happen before Spidy claims browser access
 
-1. Start or configure a browser with a working automation bridge.
-2. Call the bridge and obtain real tab count, titles, and URLs.
-3. Only then report browser state. If the bridge fails, say so explicitly and name
-   the exact missing integration (for example: "no CDP endpoint on 127.0.0.1:9222").
+1. Use the working Playwright bridge (`browser_tabs`, `browser_navigate`, `browser_snapshot`, …).
+2. Call it and obtain the real tab count, titles, and URLs of that controlled browser.
+3. Only then report browser state. For the user's existing Zen tabs, say explicitly
+   that no debug bridge exists (for example: "no CDP endpoint on 127.0.0.1:9222").
 
 The operating contract for this behavior lives in `UNFILTERED_SYSTEM_PROMPT.md`
 and is loaded by both chat mode (`tui/app.py`) and agent mode (`core/tools.py`).
