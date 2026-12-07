@@ -13,7 +13,7 @@ import httpx
 
 from config.settings import Settings
 from core.client import LlamaClient, REPETITION_PARAMS, collapse_system_messages
-from core.nim import chat_completions_url, is_nim_endpoint
+from core.nim import available_models, chat_completions_url, is_nim_endpoint
 from core.tools import parse_tool_calls, strip_tool_calls
 from utils import runlog
 
@@ -225,86 +225,110 @@ class NativeToolProvider:
             messages, tools, stream=True, temperature=temperature, max_tokens=max_tokens,
             top_p=top_p, repeat_penalty=repeat_penalty,
         )
-        timeout = httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
+        timeout = httpx.Timeout(connect=10.0, read=30.0, write=30.0, pool=10.0)
         url = chat_completions_url(self.settings.base_url)
+
+        models = available_models()
+        if self.settings.model in models:
+            candidates = models[models.index(self.settings.model):]
+        else:
+            candidates = [self.settings.model, *models]
+        candidates = list(dict.fromkeys(candidates)) or [self.settings.model]
+
         accumulated: dict[int, dict[str, str]] = {}
         text_buffer: list[str] = []
         finish_reason = ""
         usage: dict[str, int | float] = {}
         self._last_timings: dict[str, Any] = {}
         started = time.monotonic()
+        last_error: Exception | None = None
 
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            async with client.stream("POST", url, json=payload, headers=self._headers()) as response:
-                if response.status_code >= 400:
-                    await response.aread()
-                    if _is_context_overflow(response):
-                        raise ContextOverflowError(response.text[:1000])
-                    if _is_tools_unsupported(response):
-                        raise NativeToolsUnsupported(response.text[:1000])
-                    response.raise_for_status()
+        for model in candidates:
+            payload["model"] = model
+            accumulated = {}
+            text_buffer = []
+            finish_reason = ""
+            usage = {}
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    async with client.stream("POST", url, json=payload, headers=self._headers()) as response:
+                        if response.status_code >= 400:
+                            await response.aread()
+                            if _is_context_overflow(response):
+                                raise ContextOverflowError(response.text[:1000])
+                            if _is_tools_unsupported(response):
+                                raise NativeToolsUnsupported(response.text[:1000])
+                            response.raise_for_status()
 
-                async for line in response.aiter_lines():
-                    if not line or line.startswith(":"):
-                        continue
-                    if line.startswith("data: "):
-                        raw = line[6:].strip()
-                    elif line.startswith("data:"):
-                        raw = line[5:].strip()
-                    else:
-                        continue
-                    if raw == "[DONE]":
-                        break
-                    try:
-                        data = json.loads(raw)
-                    except json.JSONDecodeError:
-                        continue
+                        async for line in response.aiter_lines():
+                            if not line or line.startswith(":"):
+                                continue
+                            if line.startswith("data: "):
+                                raw = line[6:].strip()
+                            elif line.startswith("data:"):
+                                raw = line[5:].strip()
+                            else:
+                                continue
+                            if raw == "[DONE]":
+                                break
+                            try:
+                                data = json.loads(raw)
+                            except json.JSONDecodeError:
+                                continue
 
-                    if isinstance(data.get("usage"), dict):
-                        usage = self._merge_usage(usage, data["usage"])
-                    if isinstance(data.get("timings"), dict):
-                        self._last_timings = dict(data["timings"])
-                        usage = self._merge_usage(usage, self._timings_to_usage(data["timings"]))
+                            if isinstance(data.get("usage"), dict):
+                                usage = self._merge_usage(usage, data["usage"])
+                            if isinstance(data.get("timings"), dict):
+                                self._last_timings = dict(data["timings"])
+                                usage = self._merge_usage(usage, self._timings_to_usage(data["timings"]))
 
-                    choices = data.get("choices") or []
-                    if not choices:
-                        continue
-                    choice = choices[0]
-                    delta = choice.get("delta") or {}
-                    message = choice.get("message") or {}
-                    content = delta.get("content", message.get("content"))
-                    reasoning = (
-                        delta.get("reasoning_content")
-                        or delta.get("reasoning")
-                        or message.get("reasoning_content")
-                    )
-                    if reasoning:
-                        yield ProviderEvent("reasoning", text=str(reasoning))
-                    if content:
-                        text_buffer.append(str(content))
-                        yield ProviderEvent("text", text=str(content))
+                            choices = data.get("choices") or []
+                            if not choices:
+                                continue
+                            choice = choices[0]
+                            delta = choice.get("delta") or {}
+                            message = choice.get("message") or {}
+                            content = delta.get("content", message.get("content"))
+                            reasoning = (
+                                delta.get("reasoning_content")
+                                or delta.get("reasoning")
+                                or message.get("reasoning_content")
+                            )
+                            if reasoning:
+                                yield ProviderEvent("reasoning", text=str(reasoning))
+                            if content:
+                                text_buffer.append(str(content))
+                                yield ProviderEvent("text", text=str(content))
 
-                    calls = delta.get("tool_calls") or message.get("tool_calls") or []
-                    if isinstance(calls, list):
-                        for call in calls:
-                            self._accumulate_call(accumulated, call)
+                            calls = delta.get("tool_calls") or message.get("tool_calls") or []
+                            if isinstance(calls, list):
+                                for call in calls:
+                                    self._accumulate_call(accumulated, call)
 
-                    legacy = delta.get("function_call") or message.get("function_call")
-                    if isinstance(legacy, dict):
-                        self._accumulate_call(
-                            accumulated,
-                            {
-                                "index": 0,
-                                "id": "call_0",
-                                "function": legacy,
-                            },
-                        )
+                            legacy = delta.get("function_call") or message.get("function_call")
+                            if isinstance(legacy, dict):
+                                self._accumulate_call(
+                                    accumulated,
+                                    {"index": 0, "id": "call_0", "function": legacy},
+                                )
 
-                    if choice.get("finish_reason"):
-                        finish_reason = str(choice["finish_reason"])
+                            if choice.get("finish_reason"):
+                                finish_reason = str(choice["finish_reason"])
+                break
+            except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
+                if text_buffer or accumulated:
+                    raise
+                status = getattr(getattr(exc, "response", None), "status_code", 0)
+                if isinstance(exc, httpx.TimeoutException) or status in (429, 500, 502, 503, 504):
+                    last_error = exc
+                    runlog.log({"type": "model_fallback", "from": model, "error": type(exc).__name__})
+                    continue
+                raise
 
-        # Latency audit: prompt eval (prompt_ms / cache_n shows whether the
-        # server reused the cached prefix) and generation time per step.
+        if last_error is not None and not text_buffer and not accumulated:
+            raise last_error
+
+        # Latency audit: prompt eval and generation time per step.
         timings = self._last_timings
         runlog.log(
             {
@@ -324,10 +348,6 @@ class NativeToolProvider:
 
         tool_calls = self._finalize_calls(accumulated)
         if not tool_calls and text_buffer:
-            # Some chat templates emit XML tool calls as text even on the native
-            # route. Recover them so the agent still makes progress, and strip
-            # the markup from the prose so the UI doesn't render raw tool-call
-            # XML (with stray token fragments) as the assistant's answer.
             raw_text = "".join(text_buffer)
             parsed = parse_tool_calls(raw_text)
             tool_calls = [

@@ -345,7 +345,7 @@ class LlamaClient:
 
         last_timings: dict[str, Any] = {}
         started = time.monotonic()
-        timeout = httpx.Timeout(connect=10.0, read=240.0, write=30.0, pool=10.0)
+        timeout = httpx.Timeout(connect=10.0, read=30.0, write=30.0, pool=10.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream(
                 "POST",
