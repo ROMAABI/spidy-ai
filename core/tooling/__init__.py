@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from core.tooling.automation import automation_tools
 from core.tooling.browser import browser_tools
 from core.tooling.computer import computer_tools
 from core.tooling.filesystem import filesystem_tools
@@ -26,6 +27,7 @@ __all__ = [
     "ToolRegistry",
     "ToolResult",
     "ToolSpec",
+    "automation_tools",
     "boolean_prop",
     "browser_tools",
     "build_default_registry",
@@ -49,6 +51,7 @@ def build_default_registry(
     include_computer: bool = True,
     include_browser: bool = True,
     include_zen: bool = True,
+    include_automation: bool = True,
 ) -> ToolRegistry:
     registry = ToolRegistry()
     registry.register_all(filesystem_tools())
@@ -64,4 +67,6 @@ def build_default_registry(
         registry.register_all(browser_tools())
     if include_zen:
         registry.register_all(zen_tools())
+    if include_automation:
+        registry.register_all(automation_tools())
     return registry

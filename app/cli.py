@@ -216,6 +216,13 @@ def main(
         return
 
     settings = Settings.load()
+    if not os.environ.get("SPIDY_NO_SCHEDULER"):
+        try:
+            from core.automation import start_scheduler
+
+            start_scheduler()
+        except Exception:  # noqa: BLE001 - scheduling must not block the UI
+            pass
     if model:
         settings.model = model
 

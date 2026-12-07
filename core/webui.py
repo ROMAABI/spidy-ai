@@ -427,6 +427,44 @@ class _Handler(BaseHTTPRequestHandler):
             }
         )
 
+    def _automations_action(self) -> None:
+        try:
+            body = self._read_json()
+        except (ValueError, json.JSONDecodeError):
+            self._json({"error": "invalid json"}, 400)
+            return
+        from core import automation
+
+        action = str(body.get("action") or "create").strip().lower()
+        if action == "create":
+            name = str(body.get("name") or "").strip()
+            trigger = body.get("trigger")
+            steps = body.get("steps") or []
+            if not name or not isinstance(trigger, dict) or not isinstance(steps, list):
+                self._json({"error": "name, trigger object and steps array required"}, 400)
+                return
+            item = automation.Automation(name=name, trigger=trigger, steps=steps)
+            automation.save_automation(item)
+            self._json({"ok": True, "id": item.id})
+            return
+        if action == "run":
+            automation_id = str(body.get("id") or "").strip()
+            item = next(
+                (entry for entry in automation.all_automations() if entry.id == automation_id),
+                None,
+            )
+            if item is None:
+                self._json({"error": "no such automation"}, 404)
+                return
+            outputs = asyncio.run(automation.run_automation(item))
+            self._json({"ok": True, "outputs": outputs})
+            return
+        if action == "remove":
+            automation_id = str(body.get("id") or "").strip()
+            self._json({"ok": automation.remove_automation(automation_id)})
+            return
+        self._json({"error": "unknown action"}, 400)
+
     def _html(self, body: str, status: int = 200) -> None:
         data = body.encode("utf-8")
         self.send_response(status)
@@ -529,6 +567,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"enabled": self.spidy.settings.lsp_enabled, "status": self.spidy.agent.service_status("lsp")})
         elif path == "/api/research/status":
             self._research_status()
+        elif path == "/api/automations":
+            from core.automation import all_automations
+
+            self._json({"automations": [item.to_dict() for item in all_automations()]})
         elif path.startswith("/api/sessions/"):
             session_id = unquote(path.split("/", 3)[3]).split("/")[0]
             self._session_detail(session_id)
@@ -563,6 +605,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._agent_settings()
         elif path == "/api/tts":
             self._tts()
+        elif path == "/api/automations":
+            self._automations_action()
         elif path in ("/api/mcp", "/api/skills", "/api/lsp"):
             self._service_action(path.split("/")[-1])
         elif path == "/api/attachments/prepare":
