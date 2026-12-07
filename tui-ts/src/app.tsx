@@ -243,8 +243,9 @@ export function App(props: { chat: Chat }) {
     }
 
     const ctrl = key.ctrl === true
-    const alt = (key as { alt?: boolean; meta?: boolean }).alt === true
-      || (key as { alt?: boolean; meta?: boolean }).meta === true
+    const mods = key as { alt?: boolean; meta?: boolean; option?: boolean; sequence?: string }
+    const alt = mods.alt === true || mods.meta === true || mods.option === true
+      || mods.sequence === "\x1bs"
     const name = key.name
     const composer = composerState
     if (name !== "r") setSidebarPicked(false)
