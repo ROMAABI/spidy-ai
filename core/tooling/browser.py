@@ -12,6 +12,8 @@ import asyncio
 import json
 import os
 import shlex
+import subprocess
+import urllib.request
 from typing import Any
 
 from core.tooling.types import (
@@ -25,7 +27,7 @@ from core.tooling.types import (
 )
 
 DEFAULT_COMMAND = (
-    "npx -y @playwright/mcp --executable-path /usr/bin/chromium"
+    "npx -y @playwright/mcp --cdp-endpoint http://127.0.0.1:9222"
 )
 CALL_TIMEOUT = 90
 
@@ -66,7 +68,19 @@ class PlaywrightBridge:
         raw = os.getenv("SPIDY_BROWSER_MCP_COMMAND", DEFAULT_COMMAND).strip()
         return shlex.split(raw)
 
+    @staticmethod
+    def _ensure_cdp() -> None:
+        """Start the dedicated Chromium if its CDP endpoint is not up."""
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=2):
+                return
+        except Exception:
+            pass
+        script = Path(__file__).resolve().parent.parent / "scripts" / "start_spidy_chromium.sh"
+        subprocess.run([str(script)], timeout=30, check=False)
+
     async def _start(self) -> None:
+        self._ensure_cdp()
         proc = await asyncio.create_subprocess_exec(
             *self._command(),
             stdin=asyncio.subprocess.PIPE,
