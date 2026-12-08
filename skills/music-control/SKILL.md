@@ -7,6 +7,13 @@ description: Control desktop music safely using Nod-style observe, act, verify â
 
 Do **not** fire player commands blindly. Follow this order every time.
 
+**Named app wins.** If the user says "in Spotube", "via Spotube", "in Zen", etc.,
+use that app's own controls. Never turn "play funk music via Spotube" into a
+browser/YouTube search â€” that is a different task and plays the wrong thing.
+Spotube is controlled through MPRIS (`playerctl -p org.spotube.spotube ...`);
+genre-based search inside Spotube needs its GUI, so if you cannot do it, say so
+instead of substituting a YouTube video.
+
 ## 1. Observe first
 
 ```bash

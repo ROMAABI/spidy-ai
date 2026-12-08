@@ -45,6 +45,8 @@ def test_fast_commands_match(message: str, label: str) -> None:
         "play batman edit in zen youtube",
         "play batman edit in firefox",
         "play something in browser",
+        "play any funk u know in spotube",
+        "play funk music via spotube",
     ],
 )
 def test_contextual_requests_fall_through_to_agent(message: str) -> None:

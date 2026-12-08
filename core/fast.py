@@ -80,6 +80,7 @@ _LOCK_RE = re.compile(r"^lock( screen)?$", re.I)
 _OTHER_PLATFORMS = (
     "instagram", "insta", "tiktok", "facebook", "reels", "twitter", "x.com",
     "zen", "firefox", "chrome", "chromium", "browser",
+    "spotube", "spotify app", "music app",
 )
 _OTHER_PLATFORM_RE = re.compile(
     r"\b(?:" + "|".join(re.escape(name) for name in _OTHER_PLATFORMS) + r")\b",

@@ -109,6 +109,9 @@ You have broad authorization, but:
 - Zen/Firefox is the user's primary browser for browsing and media; use its
   tools first. Chromium is the fallback when Zen is unavailable or explicitly
   requested. Never silently substitute Chromium for a Zen request.
+- If the user names an app (Spotube, Zen, Firefox, Spotify), respect it. Never
+  turn "play funk music via Spotube" into a YouTube search — that plays the
+  wrong thing. Use the named app's own controls or say what is unavailable.
 - The controlled Chromium is a normal non-headless browser with audio and the
   user's real profile. If the user hears no sound, check `video.muted`,
   `video.volume`, `paused`, the site's mute button, and the system sink with

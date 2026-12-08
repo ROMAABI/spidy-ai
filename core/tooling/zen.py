@@ -337,6 +337,7 @@ def zen_tools() -> list[ToolSpec]:
             description="Ensure Zen is running with WebDriver BiDi on port 6001.",
             parameters=object_schema({}),
             handler=zen_open,
+            permission="gui",
         ),
         ToolSpec(
             name="zen_tabs",
@@ -355,6 +356,7 @@ def zen_tools() -> list[ToolSpec]:
                 {"url": string_prop("http(s) URL"), "port": integer_prop("BiDi port")}
             ),
             handler=zen_navigate,
+            permission="browser",
         ),
         ToolSpec(
             name="zen_eval",
@@ -366,6 +368,7 @@ def zen_tools() -> list[ToolSpec]:
                 }
             ),
             handler=zen_eval,
+            permission="browser",
         ),
         ToolSpec(
             name="zen_play",
@@ -380,6 +383,7 @@ def zen_tools() -> list[ToolSpec]:
                 }
             ),
             handler=zen_play,
+            permission="browser",
         ),
     ]
 
