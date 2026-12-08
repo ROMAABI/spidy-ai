@@ -441,7 +441,7 @@ region = "India"          # added to price/latest/best queries
 [agent]
 enabled = true
 workspace_dir = "~"
-max_steps = 10
+max_steps = 0          # 0 = no tool-step cap; loop guards still stop runaway calls
 confirm_commands = false
 ```
 

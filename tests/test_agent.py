@@ -116,6 +116,40 @@ def test_agent_handles_multiple_tools_in_order(tmp_path: Path) -> None:
     assert "BBB" in tool_messages[1]["content"]
 
 
+def test_zero_max_steps_removes_tool_step_cap(tmp_path: Path) -> None:
+    """0 means unlimited: more than ten distinct tool calls still complete."""
+    for index in range(14):
+        (tmp_path / f"file-{index}.txt").write_text(f"content {index}\n")
+    scripts = [
+        [
+            ProviderEvent(
+                "tool_calls",
+                tool_calls=[
+                    ToolCall(
+                        id=f"c{index}",
+                        name="read",
+                        arguments={"path": f"file-{index}.txt"},
+                    )
+                ],
+            ),
+            ProviderEvent("done", finish_reason="tool_calls"),
+        ]
+        for index in range(14)
+    ]
+    scripts.append([ProviderEvent("text", text="Finished."), ProviderEvent("done")])
+
+    agent, store, session_id, provider = make_agent(tmp_path, scripts, max_steps=0)
+    assert agent.max_steps == 0
+
+    events = asyncio.run(collect(agent, store, session_id))
+    finishes = [event for event in events if event.type == "tool_finish"]
+    assert len(finishes) == 14
+    assert provider.calls == 15
+    assert events[-1].type == "complete"
+    assert events[-1].content == "Finished."
+    assert not any("step limit" in str(event.content).lower() for event in events)
+
+
 def test_agent_denied_permission_does_not_run_tool(tmp_path: Path) -> None:
     async def deny(request):
         return "deny"

@@ -23,6 +23,13 @@ def config_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+def test_unlimited_step_cap_survives_save_and_load(config_path: Path) -> None:
+    settings = Settings()
+    settings.save_agent_max_steps(0)
+    assert settings.agent_max_steps == 0
+    assert Settings.load().agent_max_steps == 0
+
+
 def test_save_load_roundtrip(config_path: Path) -> None:
     settings = Settings(
         model="custom-model",

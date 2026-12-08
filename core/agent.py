@@ -107,7 +107,7 @@ class AgentOrchestrator:
         self,
         client: LlamaClient | None = None,
         tools: WorkspaceTools | None = None,
-        max_steps: int = 10,
+        max_steps: int = 0,
         confirm_commands: bool = False,
         *,
         settings: Any = None,
@@ -156,7 +156,13 @@ class AgentOrchestrator:
                 if self.registry.get(spec.name) is None:
                     self.registry.register(spec)
 
-        self.max_steps = max(1, int(max_steps or getattr(self.settings, "agent_max_steps", 10)))
+        # 0 means no tool-step cap. The loop guards below still stop repeated
+        # identical calls, idle re-verification, and unresolved failures.
+        configured = max_steps if max_steps is not None else getattr(self.settings, "agent_max_steps", 0)
+        try:
+            self.max_steps = max(0, int(configured))
+        except (TypeError, ValueError):
+            self.max_steps = 0
         self.parallel_tools = max(
             1,
             int(
@@ -453,7 +459,10 @@ class AgentOrchestrator:
                 }
             )
 
-        while step < self.max_steps:
+        def has_budget(current: int) -> bool:
+            return self.max_steps == 0 or current < self.max_steps
+
+        while has_budget(step):
             step += 1
             yield AgentEvent("step_start", {"step": step, "max_steps": self.max_steps})
 
@@ -597,7 +606,7 @@ class AgentOrchestrator:
                 if (
                     needs_correction
                     and completion_retries < 1
-                    and step < self.max_steps
+                    and has_budget(step)
                 ):
                     completion_retries += 1
                     conversation.append(
@@ -621,7 +630,7 @@ class AgentOrchestrator:
                 if (
                     needs_verification
                     and verification_retries < 1
-                    and step < self.max_steps
+                    and has_budget(step)
                 ):
                     verification_retries += 1
                     conversation.append(
@@ -802,7 +811,7 @@ class AgentOrchestrator:
                 )
                 break
 
-        # Step limit reached: ask for a final summary without tools.
+        # Ask for a final summary without tools when a cap exists or a guard fired.
         final = await self._finalize(conversation)
         if final:
             self._persist_message("assistant", final)

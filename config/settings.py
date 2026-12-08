@@ -48,7 +48,7 @@ class Settings:
     search_region: str = "India"
     agent_mode: bool = True
     workspace_dir: str = "~"
-    agent_max_steps: int = 10
+    agent_max_steps: int = 0  # 0 = unlimited; loop guards stop runaway tools
     agent_confirm_commands: bool = False
     agent_max_tokens: int = DEFAULT_MAX_TOKENS
     agent_parallel_tools: int = 4
@@ -95,7 +95,10 @@ class Settings:
         agent = data.get("agent", {})
         settings.agent_mode = agent.get("enabled", settings.agent_mode)
         settings.workspace_dir = agent.get("workspace_dir", settings.workspace_dir)
-        settings.agent_max_steps = agent.get("max_steps", settings.agent_max_steps)
+        try:
+            settings.agent_max_steps = max(0, int(agent.get("max_steps", settings.agent_max_steps)))
+        except (TypeError, ValueError):
+            pass
         settings.agent_confirm_commands = agent.get("confirm_commands", settings.agent_confirm_commands)
         settings.agent_max_tokens = agent.get("max_tokens", settings.agent_max_tokens)
         settings.agent_parallel_tools = agent.get("parallel_tools", settings.agent_parallel_tools)
@@ -268,7 +271,8 @@ class Settings:
         self.save_config()
 
     def save_agent_max_steps(self, steps: int) -> None:
-        self.agent_max_steps = max(1, min(steps, 50))
+        """0 removes the cap; positive values set a step budget."""
+        self.agent_max_steps = max(0, min(int(steps), 200))
         self.save_config()
 
     def save_agent_confirm_commands(self, confirm: bool) -> None:
