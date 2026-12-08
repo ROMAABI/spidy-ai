@@ -57,6 +57,12 @@ never claim you clicked or played something in one when you used the other.
   do not kill/restart it; tell the user the port was not enabled at launch and
   ask when to restart. Never silently fall back to Chromium when the user asked
   for Zen only.
+- The instant `play <thing>` path uses `scripts/spidy_zen_play.py`, which talks
+  to `scripts/spidy_zen_session.py`: a lazily started, idle-exiting (30 min)
+  daemon that **owns the BiDi session** and reuses one media tab. This matters
+  because WebDriver BiDi closes tabs when a session ends — a short-lived script
+  would make the video disappear right after the reply. The wrapper never falls
+  back to Chromium and never opens a second Zen window.
 - Changing profile config or restarting Zen is consequential — mention it to
   the user when you do it. Verify with `zen_tabs` before claiming success.
 

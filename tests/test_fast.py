@@ -18,7 +18,7 @@ from core.fast import FastCommand, match_fast_command, run_fast_command
         ("screenshot", "Screenshot saved"),
         ("lock screen", "Screen locked"),
         ("play", "play"),
-        ("play asta edit in youtube", "Playing in Zen: asta edit"),
+        ("play asta edit in youtube", "Playing in Zen"),
         ("play dracula fullwidth", "Playing fullwidth: dracula"),
         ("play dracula on youtube fullwidth", "Playing fullwidth: dracula"),
         ("play dracula fullscreen", "Playing fullscreen: dracula"),

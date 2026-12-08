@@ -203,7 +203,7 @@ def match_fast_command(text: str) -> FastCommand | None:
         return _browser_command(
             "spidy_zen_play.py",
             shlex.quote(query + " on youtube"),
-            f"Playing in Zen: {query}",
+            "Playing in Zen",
         )
 
     media = re.match(
@@ -214,7 +214,7 @@ def match_fast_command(text: str) -> FastCommand | None:
     if media:
         query = f"{media.group(1)} on {media.group(2)}"
         return _browser_command(
-            "spidy_zen_play.py", shlex.quote(query), f"Playing in Zen: {query}"
+            "spidy_zen_play.py", shlex.quote(query), "Playing in Zen"
         )
 
     url = _URL_RE.search(raw)
@@ -307,7 +307,7 @@ def match_fast_command(text: str) -> FastCommand | None:
         return _browser_command(
             "spidy_zen_play.py",
             shlex.quote(query + " on youtube"),
-            f"Playing in Zen: {query}",
+            "Playing in Zen",
         )
 
     match = _STAT_RE.match(raw)

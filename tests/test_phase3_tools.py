@@ -85,6 +85,29 @@ def test_voice_defaults_disabled_and_hotkey_parse() -> None:
     voice.stop()
 
 
+def test_zen_play_reply_is_short_and_human() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "spidy_zen_play",
+        Path(__file__).resolve().parent.parent / "scripts" / "spidy_zen_play.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    raw = "unmuted|playing|0.2|The Batman | Aane Wala Star | Edit - YouTube"
+    assert module.format_status(raw) == "The Batman | Aane Wala Star | Edit - YouTube"
+
+
+def test_zen_play_wrapper_never_falls_back_to_chromium() -> None:
+    source = (Path(__file__).resolve().parent.parent / "scripts" / "spidy_zen_play.py").read_text()
+    assert "spidy_zen_session.py" in source
+    assert "using Chromium fallback" not in source
+    assert "spidy_chromium_play.py" not in source.split("SOCKET =")[0].replace(
+        "from spidy_chromium_play import", ""
+    )
+
+
 def test_phase3_tool_permissions() -> None:
     registry = build_default_registry()
     assert registry.get("audio").permission == "gui"
