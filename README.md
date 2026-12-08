@@ -10,7 +10,7 @@
 [![Search](https://img.shields.io/badge/search-SearXNG_RAG-cyan?style=for-the-badge)](#-web-search--rag-pipeline)
 [![Themes](https://img.shields.io/badge/themes-7_built--in-blueviolet?style=for-the-badge)](#-themes)
 
-> Operating contract: [UNFILTERED_SYSTEM_PROMPT.md](UNFILTERED_SYSTEM_PROMPT.md) · Verified capability baseline: [docs/CAPABILITY_AUDIT.md](docs/CAPABILITY_AUDIT.md) · Web UI design: [docs/design/spidy_ai_voice_assistant.html](docs/design/spidy_ai_voice_assistant.html)
+> Operating contract: [UNFILTERED_SYSTEM_PROMPT.md](UNFILTERED_SYSTEM_PROMPT.md) · Verified capability baseline: [docs/CAPABILITY_AUDIT.md](docs/CAPABILITY_AUDIT.md)
 
 ---
 
@@ -76,15 +76,14 @@ Switch anytime: `/theme cyberpunk`
 - **🔍 Web Search RAG** — query rewrite from chat history, intent routing, entity relevance gate, local SearXNG → public fallback → DuckDuckGo, retailer pages for availability, Jina Reader / direct fetch deep-read → grounded answer with sources
 - **🛑 Cancellation** — `Ctrl+C`, `/stop`, or `Ctrl+X s` cancels the active turn; queued messages continue
 - **🎨 7 themes** — `tokyo-night` (default), `dracula`, `deep-purple`, `nord`, `cyberpunk`, `emerald`, `system` (transparent)
-- **🕸 SPIDY wordmark** — the SVG design in `docs/design/` drives the web UI; the exact 36-column ASCII wordmark is shared by `spidy_anim.py` and the OpenTUI client, with the rose → magenta → indigo gradient and shimmer
+- **🕸 SPIDY wordmark** — the exact 36-column ASCII wordmark is shared by `spidy_anim.py` and the OpenTUI client, with the rose → magenta → indigo gradient and shimmer
 - **🕷 Working animations** — the OpenTUI client shows spider/silk scenes driven by live agent phases; `spidy_anim.py` provides the same renderers as pure Rich (`--still` / `--bench`)
 - **🧠 Context window** — set to the model's capability: `1,000,000` tokens for Nemotron-3-Ultra; auto-compacts at 80%, `/context` overrides
 - **👤 User profile RAG** — `~/.config/spidy/profile.md` is injected into every chat and agent prompt (local only, never committed). Path and `as_of` date come from `[memory]` in `config.toml`.
 - **⏰ Scheduled automations (Nod-style)** — create recurring jobs with `automation_create` (interval or cron) and steps like shell/webfetch/notify/tts; a local scheduler runs them while Spidy is on, and every run is logged. Set `SPIDY_NO_SCHEDULER=1` to disable.
 - **⚡ Instant laptop commands** — "open firefox", "volume up", "mute", "brightness down", "screenshot", "lock screen", "how's my RAM", "disk", "play/pause", "play X on YouTube/Spotify/SoundCloud" or any URL (plays in your Zen browser first, falling back to Chromium — see the `browser-media` skill) run locally with **no model round-trip** (launch commands reply in ~1ms; replies include timing). Everything else falls through to the NIM agent.
-- **🔊 Voice output** — replies are spoken **while they stream**, sentence by sentence, with `edge-tts` using the Tamil **Pallavi** voice (`ta-IN-PallaviNeural`). A software gain stage (`tts.boost`, default `2.5`) makes the speech clearly louder than edge-tts' own `+100%` ceiling, with a limiter so peaks never clip. Sentences queue through a single player — a new turn stops the previous speech instead of talking over itself. Toggle with your Hyprland **ALT+S** binding (now mapped to Spidy) or `/tts on|off` (speaker button in the web UI). **ALT+V** runs Spidy voice input (auto-detect Tamil/English, types into the focused composer). Configure `[tts]` in `config.toml` (`enabled`, `voice`, `executable`). Requires `~/.venv/tts` with `edge-tts` and `mpv` for the terminal client.
+- **🔊 Voice output** — replies are spoken **while they stream**, sentence by sentence, with `edge-tts` using the Tamil **Pallavi** voice (`ta-IN-PallaviNeural`). A software gain stage (`tts.boost`, default `2.5`) makes the speech clearly louder than edge-tts' own `+100%` ceiling, with a limiter so peaks never clip. Sentences queue through a single player — a new turn stops the previous speech instead of talking over itself. Toggle with your Hyprland **ALT+S** binding (now mapped to Spidy) or `/tts on|off`. **ALT+V** runs Spidy voice input (auto-detect Tamil/English, types into the focused composer). Configure `[tts]` in `config.toml` (`enabled`, `voice`, `executable`). Requires `~/.venv/tts` with `edge-tts` and `mpv` for the terminal client.
 - **🧠 NVIDIA NIM brain** — Crosshair AI's Nemotron models and key, no local model or GPU needed
-- **🌐 Web UI** — the same server serves a browser app: `/web` or `Ctrl+W` prints a one-time pairing link; chats are shared with the TUI
 - **📁 Sessions** — SQLite, auto-titles, search, rename/delete, fresh `New chat` on launch, `--continue` to resume, message queue
 - **⌨️ Power UX** — `/` autocomplete, `Ctrl+P` palette, responsive `Ctrl+B` sidebar, `Ctrl+N/L/Y/C/D`, spider/silk live agent status
 
@@ -192,30 +191,17 @@ spidy --continue       # open the last session (default: fresh New chat)
 spidy -m <model_name>  # start with specific model
 ```
 
-`spidy` starts the shared server (`core/webui.py`) and hands the terminal
-to the OpenTUI client in `tui-ts/` (Bun + Solid). On first launch
-`scripts/install_tui_deps.sh` installs the Bun dependencies (and again whenever
-`bun.lock` changes); the launch stops with an error if Bun is missing or the
-install fails. The client pairs with the server using a one-time link, then
-talks to the same `/api` routes the web UI uses, so terminal and browser share
-sessions. The server exposes `/api/agent` (SSE), tool permissions and the
-provider catalog, so the client has agent mode, tool calls and approval prompts.
-OpenTUI is the only terminal UI; the Python Textual TUI has been removed.
-
-### Web UI (paired, OpenCode-style)
-
-```bash
-spidy                 # then type /web (or press Ctrl+W)
-spidy web             # standalone: prints "Pair: http://127.0.0.1:47317/pair?token=…"
-```
-
-The TUI starts a local server that serves the React app from `web/dist` and the
-`/api` routes from `core/webui.py`; `/web` (or `Ctrl+W`) mints a one-time
-pairing link: `/web` opens it in your browser, and the OpenTUI client shows
-it above the chat (click it to copy). Links work once and expire after five minutes;
-opening one sets an `HttpOnly` session cookie (30 days) and redirects to the app. The browser and the terminal
-share one SQLite session store, so chats started in either show up in both. The
-web UI is chat-only (Agent mode stays in the TUI) and shares the active NIM model with the TUI.
+`spidy` starts the local Python HTTP/SSE server (`core/webui.py` on
+`127.0.0.1:47317`) and hands the terminal to the single frontend: the OpenTUI
+client in `tui-ts/` (Bun + Solid). On first launch `scripts/install_tui_deps.sh`
+installs the Bun dependencies (and again whenever `bun.lock` changes); the launch
+stops with an error if Bun is missing or the install fails. The TUI pairs once
+with the server via a single-use `SPIDY_PAIR_URL` (`/pair?token=…`), then
+communicates over `/api/*` using the `HttpOnly` `spidy_web` session cookie.
+The server exposes `/api/agent` (SSE), `/api/chat`, tool permissions, and the
+provider catalog, so the OpenTUI client owns chat, agent mode, tool calls, and
+approval prompts directly. Both the Web UI and the Python Textual TUI have been
+removed; only OpenTUI (`tui-ts/`) + `core/webui.py` remain.
 
 ### CLI reference
 
@@ -225,7 +211,6 @@ web UI is chat-only (Agent mode stays in the TUI) and shares the active NIM mode
 | `spidy models` | Table of NVIDIA NIM models + which is active |
 | `spidy model [name]` | No arg = list; with arg = switch active model |
 | `spidy switch <name>` | Switch active model alias |
-| `spidy web` | Serve the web UI and print a one-time pairing link (`--port`, `--host`, `--open/--no-open`) |
 | `spidy sessions` | List saved sessions (`id  title  updated_at`) |
 | `spidy config` | Print resolved config as JSON |
 
@@ -242,7 +227,6 @@ another empty chat without creating a DB row until the first message is sent.
 | `/help` | cheatsheet |
 | `/mode [chat\|agent]` | `/mode agent` — force coding agent |
 | `/agent [on\|off\|status\|dir <path>]` | `/agent dir ~/projects/myapp` — set sandbox |
-| `/web` | open the web UI in a browser (pairing link, shared sessions) |
 | `/websearch [on\|off\|status\|test <q>\|url <url>]` | `/websearch test latest OpenTUI release` |
 | `/theme [name]` | `/theme opencode`, `/theme violet`, `/theme dark`, `/theme light`, `/theme system` (OpenTUI) |
 | `/tts [on\|off]` | `/tts on` — speak replies with the Tamil Pallavi voice |
@@ -285,7 +269,6 @@ Type `/` for autocomplete, or `Ctrl+P` for palette.
 | `Ctrl+T` | Theme picker |
 | `Ctrl+K` | Pick a provider model |
 | `Ctrl+Y` | Copy last reply (OSC 52) |
-| `Ctrl+W` | Pair a browser |
 | `Ctrl+C` | Cancel the running turn (never exits the TUI) |
 | `Ctrl+D` / `Ctrl+Q` | Quit |
 | `F1` | Commands & keys |

@@ -31,7 +31,6 @@ COMMAND_DEFS: list[tuple[str, str]] = [
     ("/skills [list|reload]", "List or reload skills"),
     ("/lsp [status|stop]", "Inspect or stop language servers"),
     ("/init", "Create a starter AGENTS.md in the workspace"),
-    ("/web", "Open the web UI in a browser (Ctrl+W)"),
     ("/tts [on|off]", "Toggle spoken replies (edge-tts, Tamil Pallavi)"),
     ("/websearch [on|off|status|test <q>|url <url>]", "Configure & test SearXNG web search"),
     ("/exit", "Quit the application"),
@@ -62,7 +61,6 @@ HELP_TEXT = """# Commands
 `/stats` - Show current session stats
 `/rename <name>` - Rename current session
 `/config` - Show config
-`/web` - Open the web UI in a browser (pairing link, shared sessions)
 `/websearch [on|off|status|test <q>|url <url>]` - Configure & test SearXNG web search
 `/exit` - Quit
 
@@ -80,7 +78,6 @@ HELP_TEXT = """# Commands
 `Ctrl+L` - Clear chat
 `Ctrl+C` - Cancel streaming
 `Ctrl+Y` - Copy last reply
-`Ctrl+W` - Open the web UI
 `Ctrl+D` - Exit
 `Delete` - Delete current session
 

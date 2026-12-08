@@ -45,7 +45,6 @@ export function App(props: { chat: Chat }) {
   const [focusSignal, setFocusSignal] = createSignal(0)
   const [inject, setInject] = createSignal<Inject | null>(null)
   const [flashNotice, setFlashNotice] = createSignal<string | null>(null)
-  const [pairLink, setPairLink] = createSignal<string | null>(null)
   const [leader, setLeader] = createSignal(false)
   const composerState = { text: "", paletteOpen: false }
 
@@ -145,16 +144,6 @@ export function App(props: { chat: Chat }) {
     copyText(reply.content)
   }
 
-  const pairBrowser = () => {
-    props.chat.client
-      .webLink()
-      .then((url) => {
-        setPairLink(url)
-        flash(`Pair a browser: ${url}`)
-      })
-      .catch((error: unknown) => flash(error instanceof Error ? error.message : String(error)))
-  }
-
   const quit = () => {
     try {
       savePrefs({ theme: accent().id, themeMode: activeThemeMode(), sessionId: props.chat.activeId() })
@@ -220,9 +209,6 @@ export function App(props: { chat: Chat }) {
         break
       case "y":
         copyLastReply()
-        break
-      case "w":
-        pairBrowser()
         break
       case "q":
         quit()
@@ -334,12 +320,6 @@ export function App(props: { chat: Chat }) {
     if (ctrl && name === "y") {
       key.preventDefault()
       copyLastReply()
-      return
-    }
-
-    if (ctrl && name === "w") {
-      key.preventDefault()
-      pairBrowser()
       return
     }
 
@@ -686,9 +666,6 @@ export function App(props: { chat: Chat }) {
         )
         return true
       }
-      case "/web":
-        pairBrowser()
-        return true
       case "/help":
         setOverlay({ kind: "help" })
         return true
@@ -875,6 +852,9 @@ export function App(props: { chat: Chat }) {
             activeId={props.chat.activeId()}
             accent={accent()}
             streaming={streaming()}
+            provider={info()?.provider}
+            model={info()?.model}
+            connected={props.chat.connected()}
             onNew={() => void props.chat.newChat()}
             onSelect={(id) => {
               setSidebarPicked(true)
@@ -890,6 +870,9 @@ export function App(props: { chat: Chat }) {
             activeId={props.chat.activeId()}
             accent={accent()}
             streaming={streaming()}
+            provider={info()?.provider}
+            model={info()?.model}
+            connected={props.chat.connected()}
             onNew={() => void props.chat.newChat()}
             onSelect={(id) => {
               setSidebarPicked(true)
@@ -914,14 +897,7 @@ export function App(props: { chat: Chat }) {
 
           <Show when={notice()}>
             <box flexShrink={0} paddingLeft={2} paddingRight={2} height={1}>
-              <text
-                style={{ fg: colors().dim }}
-                truncate
-                onMouseDown={() => {
-                  const link = pairLink()
-                  if (link && (notice() ?? "").includes("Pair a browser")) copyText(link)
-                }}
-              >
+              <text style={{ fg: colors().dim }} truncate>
                 {notice()}
               </text>
             </box>

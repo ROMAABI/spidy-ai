@@ -1421,7 +1421,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     )
     let contextUsed = estimatedContext
     const contextMax = serverInfo?.context_max ?? 32768
-    const provider = serverInfo?.provider ?? "llama.cpp"
+    const provider = serverInfo?.provider ?? "nvidia-nim"
     const temperature = serverInfo?.temperature ?? 0.7
 
     if (streaming()) {

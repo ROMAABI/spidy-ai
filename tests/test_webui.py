@@ -29,16 +29,10 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # Keep the developer's real config file untouched by the tests.
     monkeypatch.setattr(Settings, "save_config", lambda self: None)
     store = SessionStore(tmp_path / "sessions.sqlite3")
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    (dist / "index.html").write_text("<!doctype html><title>spidy</title>", encoding="utf-8")
-    assets = dist / "assets"
-    assets.mkdir()
-    (assets / "app.js").write_text("console.log('spidy')", encoding="utf-8")
 
     # The tests exercise the legacy local endpoint; NIM is the product default.
     settings = Settings(base_url="http://127.0.0.1:8080", model="local-test-model")
-    server = webui.SpidyWebServer(settings, port=0, store=store, dist=dist)
+    server = webui.SpidyWebServer(settings, port=0, store=store)
     base = server.start()
     try:
         yield server, base, store
@@ -50,8 +44,8 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def _paired_client(base: str, server: webui.SpidyWebServer):
     with httpx.Client(base_url=base, follow_redirects=False, timeout=10) as client:
         response = client.get(server.new_pairing_url())
-        assert response.status_code == 302
-        assert response.headers["location"] == "/"
+        assert response.status_code == 200
+        assert response.json() == {"ok": True}
         yield client
 
 
@@ -60,19 +54,20 @@ def test_pairing_is_required_and_single_use(web) -> None:
     with httpx.Client(base_url=base, follow_redirects=False, timeout=10) as client:
         page = client.get("/")
         assert page.status_code == 403
-        assert "Pair this browser" in page.text
+        assert page.json()["pair"] == "/pair"
 
         api = client.get("/api/info")
         assert api.status_code == 401
 
         pair_url = server.new_pairing_url()
         first = client.get(pair_url)
-        assert first.status_code == 302
+        assert first.status_code == 200
+        assert first.json() == {"ok": True}
         assert "spidy_web=" in first.headers["set-cookie"]
         assert "HttpOnly" in first.headers["set-cookie"]
 
-        # The cookie now opens the UI and the API.
-        assert client.get("/").status_code == 200
+        # The cookie opens the API; non-API paths are not served anymore.
+        assert client.get("/").status_code == 404
         info = client.get("/api/info").json()
         assert info["app"] == "spidy"
         assert info["model"] == server.settings.model
@@ -146,43 +141,6 @@ def test_chat_streams_and_persists(web) -> None:
         assert messages[1]["content"] == "Hello there"
 
 
-def test_static_assets_and_spa_fallback(web) -> None:
-    server, base, _store = web
-    with _paired_client(base, server) as client:
-        index = client.get("/")
-        assert index.status_code == 200
-        assert "spidy" in index.text
-
-        asset = client.get("/assets/app.js")
-        assert asset.status_code == 200
-        assert "javascript" in asset.headers["content-type"]
-        assert "immutable" in asset.headers["cache-control"]
-
-        spa = client.get("/chats/abc123")
-        assert spa.status_code == 200
-        assert "spidy" in spa.text
-
-        missing = client.get("/assets/missing.js")
-        assert missing.status_code == 404
-
-
-def test_missing_build_explains_how_to_build(tmp_path: Path) -> None:
-    server = webui.SpidyWebServer(
-        Settings(),
-        port=0,
-        store=SessionStore(tmp_path / "sessions.sqlite3"),
-        dist=tmp_path / "does-not-exist",
-    )
-    base = server.start()
-    try:
-        with _paired_client(base, server) as client:
-            page = client.get("/")
-            assert page.status_code == 503
-            assert "npm run build" in page.text
-    finally:
-        server.stop()
-
-
 def test_models_and_commands_api(web) -> None:
     server, base, _store = web
     with _paired_client(base, server) as client:
@@ -203,34 +161,6 @@ def test_models_and_commands_api(web) -> None:
         commands = client.get("/api/commands").json()["commands"]
         assert any(item["name"] == "/new" for item in commands)
         assert all(item["name"].startswith("/") for item in commands)
-
-
-def test_pair_endpoint_accepts_get_and_post(web) -> None:
-    server, base, _store = web
-    with _paired_client(base, server) as client:
-        via_get = client.get("/api/pair").json()["pair"]
-        via_post = client.post("/api/pair").json()["pair"]
-        assert via_get.startswith(base)
-        assert via_post.startswith(base)
-        assert via_get != via_post
-
-        with httpx.Client(base_url=base, follow_redirects=False, timeout=10) as anon:
-            assert anon.get(via_get).status_code == 403  # superseded by the newer link
-            assert anon.get(via_post).status_code == 302
-
-
-def test_pair_endpoint_mints_a_fresh_link(web) -> None:
-    server, base, _store = web
-    with _paired_client(base, server) as client:
-        first = client.get("/api/pair").json()["pair"]
-        second = client.get("/api/pair").json()["pair"]
-        assert first.startswith(base)
-        assert "/pair?token=" in first
-        assert first != second
-
-        with httpx.Client(base_url=base, follow_redirects=False, timeout=10) as anon:
-            assert anon.get(first).status_code == 403  # superseded by the newer link
-            assert anon.get(second).status_code == 302
 
 
 class FakeOrchestrator:

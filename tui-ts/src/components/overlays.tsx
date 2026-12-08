@@ -318,7 +318,6 @@ const KEYS: Array<[string, string]> = [
   ["Ctrl+K", "model picker"],
   ["Ctrl+P", "command palette"],
   ["Ctrl+Y", "copy last reply"],
-  ["Ctrl+W", "pair a browser"],
   ["Ctrl+C", "stop streaming · flush queue"],
   ["Ctrl+U", "clear message queue"],
   ["Esc", "close palette · focus prompt"],

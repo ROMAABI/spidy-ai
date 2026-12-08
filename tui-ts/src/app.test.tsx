@@ -134,7 +134,6 @@ function startMock(
         return Response.json({ ok: true, mode: body.mode })
       }
       if (path === "/api/commands") return Response.json(COMMANDS)
-      if (path === "/api/pair") return Response.json({ pair: "http://127.0.0.1/pair?token=abc" })
       if (path === "/api/permissions/config" && request.method === "GET") {
         return Response.json(permissionConfig)
       }
@@ -1009,18 +1008,6 @@ describe("OpenTUI client", () => {
     await setup.renderOnce()
     expect(chat.sessions()[0]?.id).toBe("s1")
     expect(chat.activeId()).toBe("s1")
-  })
-
-  test("mints a browser pairing link with Ctrl+W", async () => {
-    current = startMock()
-    const { setup } = await mount(current)
-    setupRef = setup
-
-    setup.mockInput.pressKey("w", { ctrl: true })
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    await setup.renderOnce()
-
-    expect(setup.captureCharFrame()).toContain("Pair a browser: http://127.0.0.1/pair?token=abc")
   })
 
   test("runs /clear from the composer", async () => {

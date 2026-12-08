@@ -2,7 +2,7 @@ import { For, Show, createMemo } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
 import type { Session } from "../chat"
 import { colors, theme, tint, type ResolvedTheme } from "../theme"
-import { relativeTime, truncate, username } from "../format"
+import { displayModelName, relativeTime, truncate, username } from "../format"
 import { LAYOUT, SIDEBAR_WIDTH, sessionTitleWidth } from "../layout"
 
 /** Gemini-style left rail: brand + search, navigation, the session list and a
@@ -13,6 +13,9 @@ export function Sidebar(props: {
   activeId: string
   accent: ResolvedTheme
   streaming: boolean
+  provider?: string
+  model?: string
+  connected?: boolean | null
   onNew: () => void
   onSelect: (id: string) => void
   onSettings: () => void
@@ -22,6 +25,12 @@ export function Sidebar(props: {
   const dims = useTerminalDimensions()
   const width = () => SIDEBAR_WIDTH(dims().width)
   const titleBudget = createMemo(() => sessionTitleWidth(dims().width))
+  const footerLabel = createMemo(() => {
+    const provider = props.provider?.trim() || "nvidia-nim"
+    const model = displayModelName(props.model ?? "")
+    const detail = model || (props.connected ? "online" : "offline")
+    return truncate(`${provider} · ${detail}`, Math.max(8, width() - 5))
+  })
   const listHeight = createMemo(() =>
     Math.max(LAYOUT.sidebar.minListRows, dims().height - LAYOUT.sidebar.chromeRows),
   )
@@ -123,7 +132,7 @@ export function Sidebar(props: {
           </Show>
         </box>
         <box flexDirection="row" height={1} justifyContent="space-between">
-          <text style={{ fg: colors().faint }}>local · offline</text>
+          <text style={{ fg: colors().faint }}>{footerLabel()}</text>
           <text style={{ fg: colors().muted }} onMouseDown={props.onSettings}>
             ⚙
           </text>

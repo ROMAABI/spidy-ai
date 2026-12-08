@@ -184,7 +184,7 @@ def test_chat_pump_uses_native_provider_for_nim(
     monkeypatch.setattr("app.lifecycle.get_server_context_limit", lambda *_a, **_k: 32_768)
 
     store = SessionStore(tmp_path / "sessions.sqlite3")
-    server = webui.SpidyWebServer(Settings(), port=0, store=store, dist=tmp_path)
+    server = webui.SpidyWebServer(Settings(), port=0, store=store)
     monkeypatch.setattr(
         server,
         "build_messages",

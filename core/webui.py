@@ -1,28 +1,21 @@
-"""Local web UI server for Spidy.
+"""Local HTTP/SSE API server for Spidy's OpenTUI client.
 
-Serves the built React frontend and the Spidy HTTP API from one origin, the way
-OpenCode serves its web UI from the same server that powers the TUI. The server
-shares the TUI's ``SessionStore`` and ``Settings``, so chats started in the
-browser show up in the terminal and vice versa.
-
-Access is protected by a one-time pairing link (valid for five minutes) that
-sets an HttpOnly session cookie, mirroring ``opencode pair``.
+Runs in the same Python process as the CLI launcher, sharing ``SessionStore``,
+``Settings``, and ``AgentRuntime``. Access is authenticated with a one-time
+token (``/pair?token=…``) that sets an HttpOnly cookie.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import mimetypes
 import queue
 import re
 import secrets
 import threading
 import time
-import webbrowser
 import httpx
 from datetime import datetime, timezone
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -41,8 +34,6 @@ COOKIE_NAME = "spidy_web"
 PAIR_TTL = 300
 COOKIE_TTL = 60 * 60 * 24 * 30
 MAX_BODY = 2 * 1024 * 1024
-
-_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 
 
 def _iso(value: str | None) -> str:
@@ -97,7 +88,7 @@ class _Server(ThreadingHTTPServer):
 
 
 class SpidyWebServer:
-    """Background HTTP server that serves the web UI and shares TUI state."""
+    """Background HTTP/SSE server backing the OpenTUI client."""
 
     def __init__(
         self,
@@ -106,15 +97,11 @@ class SpidyWebServer:
         host: str = "127.0.0.1",
         port: int = DEFAULT_PORT,
         store: SessionStore | None = None,
-        dist: Path | None = None,
-        open_on_start: bool = False,
     ) -> None:
         self.settings = settings
         self.store = store or SessionStore()
-        self.dist = Path(dist) if dist else _DIST
         self.host = host
         self.port = port
-        self.open_on_start = open_on_start
         self.session_token = secrets.token_urlsafe(24)
         self._pair_token: str | None = None
         self._pair_expires = 0.0
@@ -170,8 +157,6 @@ class SpidyWebServer:
         )
         self._thread.start()
         self.titles.start_migration()
-        if self.open_on_start:
-            webbrowser.open(self.new_pairing_url())
         return self.base_url
 
     def stop(self) -> None:
@@ -197,14 +182,6 @@ class SpidyWebServer:
         self._pair_token = secrets.token_urlsafe(24)
         self._pair_expires = time.time() + PAIR_TTL
         return f"{self.base_url}/pair?token={self._pair_token}"
-
-    def open_browser(self) -> str:
-        url = self.new_pairing_url()
-        try:
-            webbrowser.open(url)
-        except Exception:  # noqa: BLE001 - no browser is not fatal
-            pass
-        return url
 
     def _consume_pair_token(self, token: str) -> bool:
         if not token or self._pair_token is None:
@@ -467,15 +444,6 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._json({"error": "unknown action"}, 400)
 
-    def _html(self, body: str, status: int = 200) -> None:
-        data = body.encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
-
     def _read_json(self) -> dict[str, Any]:
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -504,22 +472,22 @@ class _Handler(BaseHTTPRequestHandler):
     def _require_auth(self) -> bool:
         if self._authorized():
             return True
-        if self.path.startswith("/api/"):
-            self._json({"error": "pairing required", "pair": "/pair"}, 401)
-        else:
-            self._html(_PAIR_PAGE, 403)
+        status = 401 if self.path.startswith("/api/") else 403
+        self._json({"error": "pairing required", "pair": "/pair"}, status)
         return False
 
     def _set_pair_cookie(self) -> None:
-        self.send_response(HTTPStatus.FOUND)
+        body = json.dumps({"ok": True}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header(
             "Set-Cookie",
             f"{COOKIE_NAME}={self.spidy.session_token}; Path=/; "
             f"Max-Age={COOKIE_TTL}; HttpOnly; SameSite=Lax",
         )
-        self.send_header("Location", "/")
-        self.send_header("Content-Length", "0")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        self.wfile.write(body)
 
     # ── routing ─────────────────────────────────────────────────────────
     def do_GET(self) -> None:  # noqa: N802
@@ -532,7 +500,7 @@ class _Handler(BaseHTTPRequestHandler):
             if self.spidy._consume_pair_token(token):
                 self._set_pair_cookie()
             else:
-                self._html(_EXPIRED_PAGE, 403)
+                self._json({"error": "pairing link expired or invalid"}, 403)
             return
         if not self._require_auth():
             return
@@ -557,8 +525,6 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(self.spidy.agent.providers())
         elif path == "/api/commands":
             self._json({"commands": self._commands()})
-        elif path == "/api/pair":
-            self._json({"pair": self.spidy.new_pairing_url()})
         elif path == "/api/permissions/config":
             self._permission_config()
         elif path == "/api/mcp/status":
@@ -580,10 +546,8 @@ class _Handler(BaseHTTPRequestHandler):
         elif path.startswith("/api/sessions/"):
             session_id = unquote(path.split("/", 3)[3]).split("/")[0]
             self._session_detail(session_id)
-        elif path.startswith("/api/"):
-            self._json({"error": "not found"}, 404)
         else:
-            self._static(path)
+            self._json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
@@ -635,8 +599,6 @@ class _Handler(BaseHTTPRequestHandler):
             self._abort_agent()
         elif path.startswith("/api/permissions/"):
             self._permission()
-        elif path == "/api/pair":
-            self._json({"pair": self.spidy.new_pairing_url()})
         elif path == "/api/chat":
             self._chat()
         elif path.startswith("/api/sessions/") and path.endswith("/clear"):
@@ -722,7 +684,6 @@ class _Handler(BaseHTTPRequestHandler):
             "voice_input_enabled": getattr(settings, "voice_input_enabled", False),
             "context_max": self.spidy.context_limit,
             "max_steps": getattr(settings, "agent_max_steps", 10),
-            "dist": self.spidy.dist.is_dir(),
         }
 
     def _models(self) -> dict[str, Any]:
@@ -1489,83 +1450,3 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
-
-    # ── static files ────────────────────────────────────────────────────
-    def _static(self, path: str) -> None:
-        root = self.spidy.dist
-        if not (root / "index.html").is_file():
-            self._html(_BUILD_PAGE, 503)
-            return
-
-        relative = unquote(path).lstrip("/") or "index.html"
-        target = (root / relative).resolve()
-        try:
-            target.relative_to(root.resolve())
-        except ValueError:
-            self._json({"error": "forbidden"}, 403)
-            return
-        if target.is_dir():
-            target = target / "index.html"
-        if not target.is_file():
-            if "." not in Path(relative).name:
-                target = root / "index.html"
-            else:
-                self._json({"error": "not found"}, 404)
-                return
-
-        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        if target.suffix == ".js":
-            content_type = "text/javascript; charset=utf-8"
-        elif target.suffix == ".css":
-            content_type = "text/css; charset=utf-8"
-        elif target.suffix == ".svg":
-            content_type = "image/svg+xml"
-        elif target.suffix == ".html":
-            content_type = "text/html; charset=utf-8"
-
-        data = target.read_bytes()
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        if relative.startswith("assets/"):
-            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
-        else:
-            self.send_header("Cache-Control", "no-cache")
-        self.end_headers()
-        self.wfile.write(data)
-
-
-_PAIR_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<title>Spidy · pair</title><style>
-body{background:#121212;color:#e5e7eb;font:14px/1.6 ui-sans-serif,system-ui;display:grid;
-place-items:center;height:100vh;margin:0}
-.card{max-width:460px;padding:28px;border:1px solid #2a2a2a;border-radius:14px;background:#1a1a1a}
-h1{font-size:16px;margin:0 0 8px}code{background:#111;padding:2px 6px;border-radius:6px;color:#22d3ee}
-p{color:#9ca3af;margin:8px 0 0}</style></head><body><div class="card">
-<h1>Pair this browser</h1>
-<p>Open the one-time link printed by the Spidy TUI (<code>/web</code> or
-<code>Ctrl+W</code>) to sign in.</p></div></body></html>"""
-
-_EXPIRED_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<title>Spidy · link expired</title><style>
-body{background:#121212;color:#e5e7eb;font:14px/1.6 ui-sans-serif,system-ui;display:grid;
-place-items:center;height:100vh;margin:0}
-.card{max-width:460px;padding:28px;border:1px solid #2a2a2a;border-radius:14px;background:#1a1a1a}
-h1{font-size:16px;margin:0 0 8px}code{background:#111;padding:2px 6px;border-radius:6px;color:#22d3ee}
-p{color:#9ca3af;margin:8px 0 0}</style></head><body><div class="card">
-<h1>Pairing link expired</h1>
-<p>Links work once and expire after five minutes. Run <code>/web</code> in the
-Spidy TUI to get a fresh one.</p></div></body></html>"""
-
-_BUILD_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<title>Spidy · web UI not built</title><style>
-body{background:#121212;color:#e5e7eb;font:14px/1.6 ui-sans-serif,system-ui;display:grid;
-place-items:center;height:100vh;margin:0}
-.card{max-width:520px;padding:28px;border:1px solid #2a2a2a;border-radius:14px;background:#1a1a1a}
-h1{font-size:16px;margin:0 0 8px}pre{background:#111;padding:12px;border-radius:8px;color:#22d3ee}
-p{color:#9ca3af;margin:8px 0 0}</style></head><body><div class="card">
-<h1>Web UI is not built yet</h1>
-<p>Build the frontend once, then reload this page:</p>
-<pre>cd web
-npm install
-npm run build</pre></div></body></html>"""

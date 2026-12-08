@@ -69,7 +69,8 @@ Key reference modules:
 | LSP (not yet in reference) | `core/lsp.py` |
 | `skill/*` | `core/skills.py` |
 | Session store | `sessions/store.py` |
-| TUI event rendering | `tui/app.py` (`ToolStepCard`, permission modal) |
+| HTTP/SSE backend | `core/webui.py` (one backend serving `/api/*` for the TUI) |
+| Frontend client | `tui-ts/` (OpenTUI — single terminal UI frontend) |
 
 ## Compatibility Contract
 

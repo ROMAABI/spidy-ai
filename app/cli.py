@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import time
-import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -253,37 +252,6 @@ def sessions() -> None:
 
     for row in rows:
         console.print(f"{row.id}  {row.title}  {row.updated_at}")
-
-
-@app.command()
-def web(
-    port: int = typer.Option(47317, "--port", "-p", help="Port for the web UI server."),
-    host: str = typer.Option("127.0.0.1", "--host", help="Interface to bind."),
-    open_browser: bool = typer.Option(
-        True, "--open/--no-open", help="Open the pairing link in a browser."
-    ),
-) -> None:
-    """Serve the web UI and print a one-time pairing link."""
-    settings = Settings.load()
-    if not _ensure_server(settings.base_url):
-        console.print("[yellow]Warning: llama.cpp server is not running. [/yellow]")
-
-    from core.webui import SpidyWebServer
-
-    server = SpidyWebServer(settings, host=host, port=port)
-    url = server.start()
-    pair = server.new_pairing_url()
-    console.print(f"[bold green]Spidy web UI[/bold green] serving at [cyan]{url}[/cyan]")
-    console.print(f"Pair: [cyan]{pair}[/cyan]")
-    console.print("[dim]Links work once and expire in 5 minutes. Ctrl+C to stop.[/dim]")
-    if open_browser:
-        webbrowser.open(pair)
-    try:
-        server.wait()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.stop()
 
 
 @app.command()

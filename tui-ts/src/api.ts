@@ -1,8 +1,8 @@
 /**
  * Client for the local Spidy server (`core/webui.py`).
  *
- * The TUI is a client of the same server that serves the web UI: it pairs once
- * with a one-time link, then talks JSON + SSE over the authenticated origin.
+ * The TUI pairs once with a one-time link, then talks JSON + SSE over the
+ * authenticated origin.
  */
 
 import type { Sampling } from "./prefs"
@@ -402,12 +402,6 @@ export class SpidyClient {
 
   commands(): Promise<CommandDef[]> {
     return this.json<{ commands: CommandDef[] }>("/api/commands").then((data) => data.commands ?? [])
-  }
-
-  /** Mint a fresh pairing link for the browser (the server keeps one at a time). */
-  async webLink(): Promise<string> {
-    const data = await this.json<{ pair: string }>("/api/pair", { method: "POST" })
-    return data.pair.startsWith("http") ? data.pair : `${this.base}${data.pair}`
   }
 
   /** Answer a pending permission prompt. */

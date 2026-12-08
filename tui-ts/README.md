@@ -2,9 +2,9 @@
 
 Terminal client for the local Spidy server, built with Bun, Solid and
 [OpenTUI](https://github.com/sst/opentui) (the same stack OpenCode V2 uses).
-It is a thin client: the Python server in `../core/webui.py` owns sessions,
-providers, the SSE chat stream and the agent runtime, and the browser UI talks
-to the same routes.
+This is Spidy's single frontend: the Python server in `../core/webui.py` owns
+sessions, providers, the SSE chat stream, and the agent runtime on
+`127.0.0.1:47317`.
 
 ## Run
 
@@ -58,9 +58,9 @@ rail, top bar and bottom bar are visible from the start:
 │                  │        ╭─────────────────────────────────────────╮
 │                  │        │ + Ask anything… (/ for commands)  ➤    │
 │                  │        ╰─────────────────────────────────────────╯
-│                  │         chat  tab mode      llama.cpp · ctrl+k models
+│                  │         chat  tab mode     nvidia-nim · ctrl+k models
 │ Spix             │
-│ local · offline ⚙│        ctx 0/8,192                     ctrl+p commands · v0.1.0
+│ nvidia-nim · off…│        ctx 0/8,192                     ctrl+p commands · v0.1.0
 ```
 
 - The wordmark is an exact 8-row bitmap font drawn as 4 rows of half blocks:
@@ -95,10 +95,10 @@ moves to the bottom:
 │                   │  ✓ write  notes.txt                   0.2s
 │                   │    Wrote 12 lines
 │ Spix              │
-│ local · offline ⚙ │     ╭─────────────────────────────────────────╮
+│ nvidia-nim · mock…│     ╭─────────────────────────────────────────╮
 │                   │     │ + Ask anything… (/ for commands)  ➤     │
 │                   │     ╰─────────────────────────────────────────╯
-│                   │      chat  tab mode       llama.cpp · ctrl+k models
+│                   │      chat  tab mode      nvidia-nim · ctrl+k models
 │                   │  ctx 1.2k/8,192 · 12.4 tok/s    ctrl+p commands · v0.1.0
 ```
 
