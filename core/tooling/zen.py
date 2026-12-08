@@ -1,9 +1,13 @@
-"""Read the user's live Firefox/Zen tabs over Mozilla's Remote Debugging Protocol.
+"""Control the user's running Firefox/Zen browser over WebDriver BiDi.
 
-This is deliberately separate from the Playwright bridge: Playwright drives its
-own Chromium, while this client attaches to the already-running Zen session via
-the DevTools server (port 6000 by default). Nothing here injects input or changes
-browser state — it only asks the root actor for ``listTabs``.
+Zen is launched with ``--remote-debugging-port 6001`` and the
+``remote.active-protocols = 3`` preference. Unlike Playwright/Chromium, this
+client attaches to the user's real, logged-in Zen session and can navigate
+tabs and evaluate JavaScript in them.
+
+One BiDi session is kept per process: Firefox allows only one active session,
+so creating a new one on every call fails with "Maximum number of active
+sessions".
 """
 
 from __future__ import annotations
@@ -11,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
+from pathlib import Path
 from typing import Any
 
 from core.tooling.types import (
@@ -19,109 +25,363 @@ from core.tooling.types import (
     ToolSpec,
     integer_prop,
     object_schema,
+    string_prop,
 )
 
-DEFAULT_PORT = 6000
+DEFAULT_PORT = 6001
 
 
-def _candidate_urls(port: int) -> list[str]:
+def _candidate_urls(port: int = DEFAULT_PORT) -> list[str]:
     host = os.getenv("SPIDY_ZEN_DEBUG_HOST", "127.0.0.1")
-    return [
-        f"ws://{host}:{port}/devtools/browser",
-        f"ws://{host}:{port}/devtools/browser/root",
-    ]
+    return [f"ws://{host}:{port}/session"]
+PLAY_JS = """(() => {
+  const v = document.querySelector('video, audio');
+  if (!v) return 'no-media';
+  v.muted = false;
+  v.volume = 1;
+  const attempt = v.play();
+  if (attempt && typeof attempt.catch === 'function') attempt.catch(() => {});
+  return { muted: v.muted, paused: v.paused, currentTime: v.currentTime,
+           title: document.title };
+})()"""
 
 
-async def _connect(port: int) -> Any:
-    try:
-        import websockets
-    except ImportError as exc:  # pragma: no cover - environment dependent
-        raise RuntimeError("the 'websockets' package is required for Zen tab access") from exc
+class ZenBridge:
+    def __init__(self) -> None:
+        self._ws: Any = None
+        self._lock = asyncio.Lock()
+        self._next_id = 0
 
-    errors: list[str] = []
-    for url in _candidate_urls(port):
+    def _url(self, port: int) -> str:
+        host = os.getenv("SPIDY_ZEN_DEBUG_HOST", "127.0.0.1")
+        return f"ws://{host}:{port}/session"
+
+    async def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if self._ws is None:
+            raise RuntimeError("Zen BiDi session is not connected")
+        self._next_id += 1
+        request_id = self._next_id
+        await self._ws.send(
+            json.dumps({"id": request_id, "method": method, "params": params})
+        )
+        while True:
+            raw = await asyncio.wait_for(self._ws.recv(), timeout=30)
+            try:
+                message = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+            if message.get("id") != request_id:
+                continue
+            if message.get("type") == "error" or "error" in message:
+                detail = " ".join(
+                    str(message.get(key) or "")
+                    for key in ("error", "message")
+                ).strip()
+                raise RuntimeError(f"Zen BiDi {method} failed: {detail}")
+            return dict(message.get("result") or {})
+
+    @staticmethod
+    def _ensure_zen(port: int) -> None:
+        """Launch Zen on demand if its BiDi port is not listening."""
         try:
-            return await websockets.connect(
-                url,
-                open_timeout=5,
-                ping_interval=None,
-                max_size=4_000_000,
+            import urllib.request
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2):
+                return
+        except Exception:
+            pass
+        script = Path(__file__).resolve().parent.parent.parent / "scripts" / "start_spidy_zen.sh"
+        try:
+            subprocess.run([str(script)], timeout=45, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    async def _connect(self, port: int) -> None:
+        self._ensure_zen(port)
+        try:
+            import websockets
+        except ImportError as exc:  # pragma: no cover - environment dependent
+            raise RuntimeError("the 'websockets' package is required for Zen control") from exc
+        try:
+            self._ws = await websockets.connect(
+                self._url(port), open_timeout=8, ping_interval=None, max_size=4_000_000
             )
-        except Exception as exc:  # noqa: BLE001 - try the next endpoint form
-            errors.append(f"{url}: {type(exc).__name__}: {exc}")
-    raise RuntimeError(
-        "Cannot reach Zen's DevTools server on port "
-        f"{port}. Check that Zen is running with --start-debugger-server {port} "
-        "and the remote-debugging prefs are set. Tried: " + "; ".join(errors[:2])
-    )
+            try:
+                result = await self._rpc(
+                    "session.new", {"capabilities": {"alwaysMatch": {}}}
+                )
+            except RuntimeError as exc:
+                # Firefox allows one BiDi session. A previous Spidy process may
+                # have left one behind; restart Zen once to reclaim it.
+                if "maximum number" not in str(exc).lower():
+                    raise
+                self._ws = None
+                subprocess.run(["pkill", "-x", "zen-bin"], capture_output=True, timeout=15)
+                await asyncio.sleep(4)
+                self._ensure_zen(port)
+                self._ws = await websockets.connect(
+                    self._url(port), open_timeout=8, ping_interval=None, max_size=4_000_000
+                )
+                result = await self._rpc(
+                    "session.new", {"capabilities": {"alwaysMatch": {}}}
+                )
+            if not result.get("sessionId"):
+                raise RuntimeError("Zen did not return a BiDi session id")
+        except Exception:
+            self._ws = None
+            raise
+
+    async def call(self, method: str, params: dict[str, Any], port: int) -> dict[str, Any]:
+        async with self._lock:
+            if self._ws is None:
+                await self._connect(port)
+            try:
+                return await self._rpc(method, params)
+            except RuntimeError as exc:
+                # A stale session can be replaced once by reconnecting.
+                if "session" not in str(exc).lower():
+                    raise
+                self._ws = None
+                await self._connect(port)
+                return await self._rpc(method, params)
+
+
+_bridge = ZenBridge()
+
+
+def _port(args: dict[str, Any]) -> int:
+    try:
+        return int(args.get("port", DEFAULT_PORT))
+    except (TypeError, ValueError):
+        return DEFAULT_PORT
+
+
+STATUS_JS = """(() => {
+  const v = document.querySelector('video, audio');
+  if (!v) return 'no-media';
+  return `${v.muted ? 'muted' : 'unmuted'}|${v.paused ? 'paused' : 'playing'}|` +
+         `${v.currentTime.toFixed(1)}|${document.title}`;
+})()"""
+
+
+def _bidi_value(result: dict[str, Any]) -> Any:
+    item = (result.get("result") or {}).get("value")
+    if isinstance(item, list):
+        return {key: _bidi_value(value) for key, value in item}
+    if isinstance(item, dict):
+        return item.get("value")
+    return item
+
+
+async def _evaluate(expression: str, context: str, port: int) -> Any:
+    try:
+        result = await _bridge.call(
+            "script.evaluate",
+            {
+                "expression": expression,
+                "target": {"context": context},
+                "awaitPromise": True,
+                "resultOwnership": "none",
+                "userActivation": True,
+            },
+            port,
+        )
+    except RuntimeError as exc:
+        if "useractivation" not in str(exc).lower():
+            raise
+        result = await _bridge.call(
+            "script.evaluate",
+            {
+                "expression": expression,
+                "target": {"context": context},
+                "awaitPromise": True,
+                "resultOwnership": "none",
+            },
+            port,
+        )
+    return _bidi_value(result)
+
+
+async def _current_context(port: int) -> str:
+    """Context id of the active (most recently created) Zen tab."""
+    tree = await _bridge.call("browsingContext.getTree", {}, port)
+    contexts = tree.get("contexts") or []
+    if not contexts:
+        created = await _bridge.call("browsingContext.create", {"type": "tab"}, port)
+        return str(created.get("context") or "")
+    return str(contexts[-1].get("context") or "")
 
 
 async def list_tabs(port: int = DEFAULT_PORT) -> list[dict[str, Any]]:
-    """Return real tab titles and URLs from the running Firefox/Zen session."""
-    socket = await _connect(port)
+    result = await _bridge.call("browsingContext.getTree", {}, port)
+    tabs: list[dict[str, Any]] = []
+    for context in result.get("contexts", []):
+        url = str(context.get("url") or "")
+        if not url or url == "about:blank":
+            continue
+        tabs.append(
+            {
+                "title": url.rsplit("/", 1)[-1][:80] or url,
+                "url": url,
+                "actor": str(context.get("context") or ""),
+            }
+        )
+    return tabs
+
+
+async def zen_open(context: ToolContext, args: dict[str, Any]) -> ToolResult:
+    """Ensure Zen is running with the BiDi debugging port available."""
+    script = Path(__file__).resolve().parent.parent.parent / "scripts" / "start_spidy_zen.sh"
     try:
-        await socket.send(json.dumps({"to": "root", "type": "listTabs"}))
-        for _ in range(10):
-            raw = await asyncio.wait_for(socket.recv(), timeout=10)
-            try:
-                message = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            tabs = message.get("tabs")
-            if isinstance(tabs, list):
-                return [
-                    {
-                        "title": str(tab.get("title") or ""),
-                        "url": str(tab.get("url") or ""),
-                        "actor": str(tab.get("actor") or ""),
-                    }
-                    for tab in tabs
-                    if isinstance(tab, dict)
-                ]
-            if "error" in message:
-                raise RuntimeError(f"Zen RDP error: {message['error']}")
-    finally:
-        await socket.close()
-    raise RuntimeError("Zen's DevTools server did not return a tab list")
+        proc = await asyncio.create_subprocess_exec(
+            str(script),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=50)
+    except (OSError, asyncio.TimeoutError) as exc:  # noqa: BLE001
+        return ToolResult.failure(f"Zen launch failed: {exc}")
+    text = (out or err).decode("utf-8", errors="replace").strip()
+    if proc.returncode:
+        return ToolResult.failure(text or "Zen launch failed")
+    return ToolResult.success(text or "Zen debug session ready.")
 
 
 async def zen_tabs(context: ToolContext, args: dict[str, Any]) -> ToolResult:
     try:
-        port = int(args.get("port", DEFAULT_PORT))
-    except (TypeError, ValueError):
-        return ToolResult.failure("port must be an integer")
-    try:
-        tabs = await list_tabs(port)
+        tabs = await list_tabs(_port(args))
     except Exception as exc:  # noqa: BLE001 - tool boundary
         return ToolResult.failure(f"{type(exc).__name__}: {exc}")
-
     lines = [f"{index}: {tab['title']} — {tab['url']}" for index, tab in enumerate(tabs)]
     return ToolResult.success(
-        "\n".join(lines) if lines else "No tabs reported by Zen.",
+        "\n".join(lines) if lines else "No pages open in Zen.",
         count=len(tabs),
         tabs=tabs,
     )
 
 
+async def zen_navigate(context: ToolContext, args: dict[str, Any]) -> ToolResult:
+    url = str(args.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return ToolResult.failure("url must be an http(s) URL")
+    try:
+        port = _port(args)
+        created = await _bridge.call("browsingContext.create", {"type": "tab"}, port)
+        context = str(created.get("context") or await _current_context(port))
+        result = await _bridge.call(
+            "browsingContext.navigate",
+            {"context": context, "url": url, "wait": "none"},
+            port,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return ToolResult.failure(f"{type(exc).__name__}: {exc}")
+    return ToolResult.success(f"Opened {url} in Zen", requested_url=url, bidi=result)
+
+
+async def zen_eval(context: ToolContext, args: dict[str, Any]) -> ToolResult:
+    expression = str(args.get("expression") or "").strip()
+    if not expression:
+        return ToolResult.failure("expression is required")
+    try:
+        port = _port(args)
+        context = await _current_context(port)
+        result = await _bridge.call(
+            "script.evaluate",
+            {
+                "expression": expression,
+                "target": {"context": context},
+                "awaitPromise": True,
+                "resultOwnership": "none",
+            },
+            port,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return ToolResult.failure(f"{type(exc).__name__}: {exc}")
+    return ToolResult.success(json.dumps(result, ensure_ascii=False)[:4000])
+
+
+async def zen_play(context: ToolContext, args: dict[str, Any]) -> ToolResult:
+    url = str(args.get("url") or "").strip()
+    if url and not url.startswith(("http://", "https://")):
+        return ToolResult.failure("url must be an http(s) URL")
+    try:
+        port = _port(args)
+        if url:
+            created = await _bridge.call("browsingContext.create", {"type": "tab"}, port)
+            context = str(created.get("context") or await _current_context(port))
+            await _bridge.call(
+                "browsingContext.navigate",
+                {"context": context, "url": url, "wait": "none"},
+                port,
+            )
+        else:
+            context = await _current_context(port)
+        status = "no-media"
+        for _ in range(20):
+            status = str(await _evaluate(STATUS_JS, context, port) or "")
+            if "unmuted|playing|" in status and not status.startswith("unmuted|playing|0.0|"):
+                break
+            await _evaluate(PLAY_JS, context, port)
+            await asyncio.sleep(1)
+    except Exception as exc:  # noqa: BLE001
+        return ToolResult.failure(f"{type(exc).__name__}: {exc}")
+    if "unmuted|playing" not in status:
+        return ToolResult.failure(f"Zen playback not verified: {status}")
+    return ToolResult.success(f"Playing in Zen: {status}", status=status, url=url)
+
+
 def zen_tools() -> list[ToolSpec]:
     return [
         ToolSpec(
+            name="zen_open",
+            description="Ensure Zen is running with WebDriver BiDi on port 6001.",
+            parameters=object_schema({}),
+            handler=zen_open,
+        ),
+        ToolSpec(
             name="zen_tabs",
             description=(
-                "List the REAL tabs of the user's running Firefox/Zen browser "
-                "(titles and URLs) over the DevTools server on port 6000. Use this "
-                "when the user says 'in Zen' or asks about their open tabs; browser_* "
-                "tools only see Spidy's separate Chromium. Requires Zen's Browser "
-                "Toolbox / remote debugging to be enabled."
+                "List the REAL tabs of the user's running Firefox/Zen session over "
+                "WebDriver BiDi (port 6001). Use when the user says 'in Zen' or asks "
+                "about their open tabs. This is the user's logged-in browser."
+            ),
+            parameters=object_schema({"port": integer_prop("BiDi port (default 6001)")}),
+            handler=zen_tabs,
+        ),
+        ToolSpec(
+            name="zen_navigate",
+            description="Open a URL in a new tab of the user's Zen browser.",
+            parameters=object_schema(
+                {"url": string_prop("http(s) URL"), "port": integer_prop("BiDi port")}
+            ),
+            handler=zen_navigate,
+        ),
+        ToolSpec(
+            name="zen_eval",
+            description="Evaluate JavaScript in the current Zen tab (read DOM or interact).",
+            parameters=object_schema(
+                {
+                    "expression": string_prop("JavaScript expression"),
+                    "port": integer_prop("BiDi port"),
+                }
+            ),
+            handler=zen_eval,
+        ),
+        ToolSpec(
+            name="zen_play",
+            description=(
+                "Play a URL in Zen and unmute the video. Use for 'play X in Zen' — "
+                "never substitute Chromium when the user named Zen."
             ),
             parameters=object_schema(
-                {"port": integer_prop("Zen DevTools port (default 6000)")}
+                {
+                    "url": string_prop("Optional video URL; omit to unmute the current tab"),
+                    "port": integer_prop("BiDi port"),
+                }
             ),
-            handler=zen_tabs,
-            permission="browser",
-            max_output_chars=12_000,
-        )
+            handler=zen_play,
+        ),
     ]
 
 
-__all__ = ["list_tabs", "zen_tools", "zen_tabs"]
+__all__ = ["ZenBridge", "DEFAULT_PORT", "list_tabs", "zen_tools"]

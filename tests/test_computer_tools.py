@@ -197,43 +197,30 @@ def test_browser_and_gui_auto_allowed() -> None:
 
 
 @pytest.mark.asyncio
-async def test_zen_tabs_reads_real_rdp_reply(
+async def test_zen_tabs_reads_real_bidi_reply(
     ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from core.tooling import zen
 
-    sent: list[str] = []
+    calls: list[str] = []
 
-    class FakeSocket:
-        async def send(self, payload: str) -> None:
-            sent.append(payload)
+    async def fake_call(method: str, params: dict, port: int) -> dict:
+        calls.append(method)
+        return {
+            "contexts": [
+                {"context": "ctx-1", "url": "https://mail.example"},
+                {"context": "ctx-2", "url": "https://docs.example"},
+            ]
+        }
 
-        async def recv(self) -> str:
-            return json.dumps(
-                {
-                    "from": "root",
-                    "tabs": [
-                        {"title": "Mail", "url": "https://mail.example", "actor": "1"},
-                        {"title": "Docs", "url": "https://docs.example", "actor": "2"},
-                    ],
-                    "selected": 1,
-                }
-            )
-
-        async def close(self) -> None:
-            pass
-
-    async def fake_connect(port: int = 6000):
-        return FakeSocket()
-
-    monkeypatch.setattr(zen, "_connect", fake_connect)
+    monkeypatch.setattr(zen._bridge, "call", fake_call)
     result = await zen.zen_tabs(ctx, {})
 
     assert result.ok is True
     assert result.metadata["count"] == 2
-    assert "Mail — https://mail.example" in result.output
-    assert "Docs — https://docs.example" in result.output
-    assert json.loads(sent[0]) == {"to": "root", "type": "listTabs"}
+    assert "https://mail.example" in result.output
+    assert "https://docs.example" in result.output
+    assert calls == ["browsingContext.getTree"]
 
 
 @pytest.mark.asyncio
@@ -242,11 +229,11 @@ async def test_zen_tabs_reports_missing_server(
 ) -> None:
     from core.tooling import zen
 
-    async def fake_connect(port: int = 6000):
-        raise RuntimeError("Cannot reach Zen's DevTools server")
+    async def fake_call(method: str, params: dict, port: int) -> dict:
+        raise RuntimeError("Zen BiDi server is unreachable")
 
-    monkeypatch.setattr(zen, "_connect", fake_connect)
+    monkeypatch.setattr(zen._bridge, "call", fake_call)
     result = await zen.zen_tabs(ctx, {})
 
     assert result.ok is False
-    assert "DevTools server" in result.output
+    assert "unreachable" in result.output
