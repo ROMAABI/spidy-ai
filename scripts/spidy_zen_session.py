@@ -39,16 +39,39 @@ PLAY_JS = """(() => {
 })()"""
 
 
+FULLSCREEN_JS = """(() => {
+  const v = document.querySelector('video, audio');
+  if (!v) return 'no-video';
+  if (document.fullscreenElement) return 'already';
+  v.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  return 'requested';
+})()"""
+FULLSCREEN_CHECK = "() => Boolean(document.fullscreenElement)"
+
+
 class ZenSession:
     def __init__(self) -> None:
         self.bridge = ZenBridge()
         self.context = ""
         self._lock = asyncio.Lock()
 
+    async def fullscreen(self) -> str:
+        async with self._lock:
+            if not self.context:
+                return "no video tab"
+            result = await self._eval(FULLSCREEN_JS, activate=True)
+            if result in ("no-video", None):
+                return "no video in tab"
+            for _ in range(10):
+                if await self._eval(FULLSCREEN_CHECK) is True:
+                    return "fullscreen"
+                await asyncio.sleep(0.5)
+            return "fullscreen not confirmed"
+
     async def play(self, url: str) -> str:
         async with self._lock:
             if not self.context:
-                tree = await self.bridge.call("browsingContext.getTree", {}, 6001)
+                tree = await self._call("browsingContext.getTree", {}, 6001)
                 contexts = tree.get("contexts") or []
                 usable = [
                     context for context in contexts
@@ -57,13 +80,13 @@ class ZenSession:
                 if usable:
                     self.context = str(usable[0].get("context"))
                 else:
-                    created = await self.bridge.call(
+                    created = await self._call(
                         "browsingContext.create", {"type": "tab"}, 6001
                     )
                     self.context = str(created.get("context") or "")
             if not self.context:
                 raise RuntimeError("Zen returned no browsing context")
-            await self.bridge.call(
+            await self._call(
                 "browsingContext.navigate",
                 {"context": self.context, "url": url, "wait": "none"},
                 6001,
@@ -80,6 +103,16 @@ class ZenSession:
                 await asyncio.sleep(1)
             return status
 
+    async def _call(self, method: str, params: dict, port: int = 6001) -> dict:
+        try:
+            return await self.bridge.call(method, params, port)
+        except Exception as exc:  # noqa: BLE001 - reconnect once on a dead socket
+            if "closed" not in str(exc).lower() and "ConnectionClosed" not in str(exc):
+                raise
+            self.bridge._ws = None
+            await self.bridge._connect(port)
+            return await self.bridge.call(method, params, port)
+
     async def _eval(self, expression: str, activate: bool = False) -> Any:
         params: dict[str, Any] = {
             "expression": expression,
@@ -90,12 +123,12 @@ class ZenSession:
         if activate:
             params["userActivation"] = True
         try:
-            result = await self.bridge.call("script.evaluate", params, 6001)
+            result = await self._call("script.evaluate", params, 6001)
         except RuntimeError as exc:
             if not activate or "useractivation" not in str(exc).lower():
                 raise
             params.pop("userActivation", None)
-            result = await self.bridge.call("script.evaluate", params, 6001)
+            result = await self._call("script.evaluate", params, 6001)
         value = (result.get("result") or {}).get("value")
         return value
 
@@ -104,11 +137,15 @@ async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
     try:
         raw = await asyncio.wait_for(reader.readline(), timeout=30)
         request = json.loads(raw or b"{}")
-        url = str(request.get("url") or "")
-        if not url.startswith("https://"):
-            raise ValueError("url must be an https URL")
-        status = await session.play(url)
-        response = {"ok": "unmuted|playing" in status, "status": status}
+        if request.get("fullscreen"):
+            state = await session.fullscreen()
+            response = {"ok": state == "fullscreen", "status": state}
+        else:
+            url = str(request.get("url") or "")
+            if not url.startswith("https://"):
+                raise ValueError("url must be an https URL")
+            status = await session.play(url)
+            response = {"ok": "unmuted|playing" in status, "status": status}
     except Exception as exc:  # noqa: BLE001 - IPC boundary
         response = {"ok": False, "status": f"{type(exc).__name__}: {exc}"}
     try:

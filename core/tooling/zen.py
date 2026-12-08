@@ -203,13 +203,28 @@ async def _evaluate(expression: str, context: str, port: int) -> Any:
 
 
 async def _current_context(port: int) -> str:
-    """Context id of the active (most recently created) Zen tab."""
+    """Context id of the media tab, falling back to the newest real tab."""
     tree = await _bridge.call("browsingContext.getTree", {}, port)
     contexts = tree.get("contexts") or []
-    if not contexts:
-        created = await _bridge.call("browsingContext.create", {"type": "tab"}, port)
-        return str(created.get("context") or "")
-    return str(contexts[-1].get("context") or "")
+    media = [
+        context
+        for context in contexts
+        if "youtube.com/watch" in str(context.get("url") or "")
+        or "video" in str(context.get("url") or "")
+    ]
+    if media:
+        return str(media[-1].get("context") or "")
+    real = [
+        context
+        for context in contexts
+        if str(context.get("url") or "") not in ("about:blank", "")
+    ]
+    if real:
+        return str(real[-1].get("context") or "")
+    if contexts:
+        return str(contexts[-1].get("context") or "")
+    created = await _bridge.call("browsingContext.create", {"type": "tab"}, port)
+    return str(created.get("context") or "")
 
 
 async def list_tabs(port: int = DEFAULT_PORT) -> list[dict[str, Any]]:
@@ -284,20 +299,42 @@ async def zen_eval(context: ToolContext, args: dict[str, Any]) -> ToolResult:
         return ToolResult.failure("expression is required")
     try:
         port = _port(args)
-        context = await _current_context(port)
-        result = await _bridge.call(
-            "script.evaluate",
-            {
-                "expression": expression,
-                "target": {"context": context},
-                "awaitPromise": True,
-                "resultOwnership": "none",
-            },
-            port,
-        )
+        target = await _current_context(port)
+        value = await _evaluate(expression, target, port)
     except Exception as exc:  # noqa: BLE001
         return ToolResult.failure(f"{type(exc).__name__}: {exc}")
-    return ToolResult.success(json.dumps(result, ensure_ascii=False)[:4000])
+    if value is None:
+        return ToolResult.success("")
+    if isinstance(value, (dict, list)):
+        return ToolResult.success(json.dumps(value, ensure_ascii=False)[:4000])
+    return ToolResult.success(str(value)[:4000])
+
+
+FULLSCREEN_JS = """(() => {
+  const v = document.querySelector('video, audio');
+  if (!v) return 'no-video';
+  if (document.fullscreenElement) return 'already';
+  v.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  return 'requested';
+})()"""
+FULLSCREEN_CHECK = "() => Boolean(document.fullscreenElement)"
+
+
+async def zen_fullscreen(context: ToolContext, args: dict[str, Any]) -> ToolResult:
+    """Put the current Zen media tab into fullscreen and verify it."""
+    try:
+        port = _port(args)
+        target = await _current_context(port)
+        result = await _evaluate(FULLSCREEN_JS, target, port)
+        if result in ("no-video", None):
+            return ToolResult.failure("No video in the current Zen tab")
+        for _ in range(10):
+            if await _evaluate(FULLSCREEN_CHECK, target, port) is True:
+                return ToolResult.success("Playing in Zen: fullscreen")
+            await asyncio.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        return ToolResult.failure(f"{type(exc).__name__}: {exc}")
+    return ToolResult.failure("Zen fullscreen was requested but not confirmed")
 
 
 async def zen_play(context: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -368,6 +405,13 @@ def zen_tools() -> list[ToolSpec]:
                 }
             ),
             handler=zen_eval,
+            permission="browser",
+        ),
+        ToolSpec(
+            name="zen_fullscreen",
+            description="Put the current Zen video into fullscreen and verify it.",
+            parameters=object_schema({"port": integer_prop("BiDi port")}),
+            handler=zen_fullscreen,
             permission="browser",
         ),
         ToolSpec(

@@ -24,6 +24,8 @@ from core.fast import FastCommand, match_fast_command, run_fast_command
         ("play dracula fullscreen", "Playing fullscreen: dracula"),
         ("fullwidth", "Fullwidth (current video)"),
         ("make it full screen", "Fullscreen (current video)"),
+        ("can u play in fullscreen", "Playing in Zen"),
+        ("play in full screen", "Playing in Zen"),
     ],
 )
 def test_fast_commands_match(message: str, label: str) -> None:

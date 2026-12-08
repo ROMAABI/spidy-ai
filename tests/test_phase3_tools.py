@@ -112,3 +112,4 @@ def test_phase3_tool_permissions() -> None:
     registry = build_default_registry()
     assert registry.get("audio").permission == "gui"
     assert registry.get("notify").permission == "gui"
+    assert registry.get("zen_fullscreen").permission == "browser"

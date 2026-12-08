@@ -53,6 +53,12 @@ _FULLWIDTH_PLAY_RE = re.compile(
     r"(?:full[\s-]*(?:width|screen)|maximi[sz]ed?)\s*$",
     re.I,
 )
+_FULLSCREEN_ONLY_RE = re.compile(
+    r"^(?:(?:can|could)\s+(?:you|u)\s+|please\s+|let's\s+)?"
+    r"(?:play\s+(?:it\s+)?)?"
+    r"(?:in\s+)?full(?:screen|\s+screen)\s*[.!]?$",
+    re.I,
+)
 _FULLWIDTH_ONLY_RE = re.compile(
     r"^(?:(?:make|put|set|go)\s+(?:it\s+)?(?:in\s+)?)?"
     r"(?:full[\s-]*(?:width|screen)"
@@ -165,6 +171,9 @@ def match_fast_command(text: str) -> FastCommand | None:
     raw = (text or "").strip()
     if not raw:
         return None
+
+    if _FULLSCREEN_ONLY_RE.match(raw):
+        return _browser_command("spidy_zen_fullscreen.py", "", "Playing in Zen")
 
     fullwidth = _FULLWIDTH_PLAY_RE.match(raw)
     if fullwidth:

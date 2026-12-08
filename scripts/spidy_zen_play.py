@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -39,25 +40,18 @@ def resolve(query: str) -> str:
     )
 
 
-async def _daemon_alive() -> bool:
-    if not SOCKET.exists():
-        return False
-    try:
-        reader, writer = await asyncio.open_unix_connection(str(SOCKET))
-        writer.close()
-        await writer.wait_closed()
-        return True
-    except OSError:
-        try:
-            SOCKET.unlink()
-        except OSError:
-            pass
-        return False
+def _daemon_running() -> bool:
+    return subprocess.run(
+        ["pgrep", "-f", "spidy_zen_session.py"],
+        capture_output=True,
+    ).returncode == 0
 
 
 async def ensure_daemon() -> None:
-    if await _daemon_alive():
+    if _daemon_running() and SOCKET.exists():
         return
+    if SOCKET.exists():
+        SOCKET.unlink(missing_ok=True)
     log_path = Path(os.getenv("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "spidy" / "zen-session.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log = open(log_path, "ab")
@@ -73,10 +67,10 @@ async def ensure_daemon() -> None:
     raise RuntimeError("Zen session daemon did not start")
 
 
-async def send(url: str) -> dict:
+async def send(payload: dict) -> dict:
     reader, writer = await asyncio.open_unix_connection(str(SOCKET))
     try:
-        writer.write((json.dumps({"url": url}) + "\n").encode())
+        writer.write((json.dumps(payload) + "\n").encode())
         await writer.drain()
         raw = await asyncio.wait_for(reader.readline(), timeout=120)
         return json.loads(raw or b"{}")
@@ -93,14 +87,23 @@ def format_status(status: str) -> str:
 
 
 async def main() -> int:
-    query = " ".join(sys.argv[1:]).strip()
-    if not query:
+    args = [arg for arg in sys.argv[1:] if arg != "--fullscreen"]
+    fullscreen = "--fullscreen" in sys.argv[1:]
+    query = " ".join(args).strip()
+    if not query and not fullscreen:
         print("A target is required", file=sys.stderr)
         return 1
     try:
-        url = resolve(query)
         await ensure_daemon()
-        response = await send(url)
+        payload = {"fullscreen": True} if fullscreen else {"url": resolve(query)}
+        try:
+            response = await send(payload)
+        except (ConnectionError, OSError):
+            # Stale daemon: drop it and retry once with a fresh BiDi session.
+            subprocess.run(["pkill", "-f", "spidy_zen_session.py"], capture_output=True)
+            SOCKET.unlink(missing_ok=True)
+            await ensure_daemon()
+            response = await send(payload)
     except Exception as exc:  # noqa: BLE001
         print(f"Zen playback failed: {exc}", file=sys.stderr)
         return 2

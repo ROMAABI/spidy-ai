@@ -57,6 +57,10 @@ never claim you clicked or played something in one when you used the other.
   do not kill/restart it; tell the user the port was not enabled at launch and
   ask when to restart. Never silently fall back to Chromium when the user asked
   for Zen only.
+- "play in fullscreen" / "can u play in fullscreen" routes to
+  `scripts/spidy_zen_fullscreen.py`, which fullscreens the Zen **video** window
+  through Hyprland (YouTube's in-page fullscreen is often blocked) and verifies
+  `fullscreen == 2`. It refuses to act when no video is playing in Zen.
 - The instant `play <thing>` path uses `scripts/spidy_zen_play.py`, which talks
   to `scripts/spidy_zen_session.py`: a lazily started, idle-exiting (30 min)
   daemon that **owns the BiDi session** and reuses one media tab. This matters
