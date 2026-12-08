@@ -48,6 +48,51 @@ Use this skill when the user asks to play a video/audio, watch something, or ope
 5. Verify with `browser_evaluate` that `video.paused === false` before saying "playing".
    Opening a tab is not playback.
 
+## "No sound" — diagnose, never invent limitations
+
+The controlled Chromium is **not headless**. It runs with `--ozone-platform=wayland`
+on the user's real profile (`~/.config/chromium`) and normal audio. Never claim it
+has no audio output, that it is a "separate automation instance", or suggest Zen
+debug ports, `--enable-audio-service`, or flags you have not actually inspected.
+Do not tell the user to open another browser as the only option.
+
+Check the actual state instead:
+
+```js
+() => {
+  const v = document.querySelector('video, audio');
+  if (!v) return 'no-media';
+  return { muted: v.muted, volume: v.volume, paused: v.paused,
+           currentTime: v.currentTime, title: document.title };
+}
+```
+
+Also check `pactl get-sink-volume @DEFAULT_SINK@` and `pactl get-sink-mute @DEFAULT_SINK@`.
+Then fix what you find: `v.muted = false; v.volume = 1; v.play()`, click a site's
+unmute control from a fresh snapshot, or raise the sink volume if it is low.
+Only report a blocker after these checks fail — with the exact values observed.
+
+### Instagram / reels start muted
+
+An Instagram reel commonly opens with `video.muted === true` (and sometimes
+`paused === true`). Unmute the **reel itself** before playing:
+
+```js
+() => {
+  const v = document.querySelector('video');
+  if (!v) return 'no-media';
+  v.muted = false;
+  v.volume = 1;
+  v.play().catch(() => {});
+  return { muted: v.muted, volume: v.volume, paused: v.paused };
+}
+```
+
+Or take a fresh `browser_snapshot` and click the visible "Unmute" /
+"Audio is muted" control. Verify after a short wait that `muted === false`,
+`paused === false`, and `currentTime > 0`. A muted reel is **not** a browser
+audio-output problem — never claim otherwise.
+
 ## Examples
 
 - `play asta edit on youtube` → resolve first video, navigate, play in Chromium
