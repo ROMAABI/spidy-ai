@@ -1,6 +1,6 @@
 ---
 name: browser-media
-description: Use the right browser for the job — Chromium (Playwright/CDP, full control and media playback) and the user's Zen/Firefox (RDP tab list, read-only); verify which one you actually acted on.
+description: Browse and play media in the user's Zen/Firefox first (WebDriver BiDi), falling back to Chromium (Playwright/CDP) only when Zen is unavailable or the user asks for it.
 ---
 
 # Browsers: Chromium and Zen
@@ -8,7 +8,7 @@ description: Use the right browser for the job — Chromium (Playwright/CDP, ful
 There are **two different browsers** on this machine. Never confuse them and
 never claim you clicked or played something in one when you used the other.
 
-## Chromium — full control (Playwright MCP over CDP)
+## Chromium — fallback (Playwright MCP over CDP)
 
 - Attached to `127.0.0.1:9222` via `browser_tabs`, `browser_navigate`,
   `browser_snapshot`, `browser_click`, `browser_type`, `browser_press_key`,
@@ -17,19 +17,24 @@ never claim you clicked or played something in one when you used the other.
   non-headless window with audio. There is no always-on service: a command that
   needs it launches it via `scripts/start_spidy_chromium.sh`. If the user closes
   Chromium, leave it closed until the next command needs it.
-- Use for: playing songs/videos, opening URLs, full-width playback, page
-  automation, screenshots, and any action that changes a page.
+- Use only as a fallback: when Zen is closed/unreachable, when the user asks for
+  Chromium/CDP/Playwright, or for OS-window full-width control. Never choose it
+  over Zen for an ordinary browse/play request.
 - If CDP drops, relaunch once and retry; only then report the blocker.
 
-## Zen / Firefox — full control (WebDriver BiDi on port 6001)
+## Zen / Firefox — PRIMARY browser (WebDriver BiDi on port 6001)
 
 - The user's **real, logged-in** Zen session is controlled over Firefox's
   WebDriver BiDi endpoint (`ws://127.0.0.1:6001/session`) with:
   `zen_open` (ensure debug session), `zen_tabs` (real tabs),
   `zen_navigate` (open a URL), `zen_eval` (run JS), and `zen_play`
   (open a URL, unmute, and verify playback).
-- These tools **do** navigate and play in Zen. Use them whenever the user says
-  "in Zen" / "in Firefox" — never substitute Chromium.
+- These tools **do** navigate and play in Zen. Zen is the **default** for all
+  browsing and media tasks, not just when the user names it. Use Chromium only
+  when a Zen tool fails (Zen closed / BiDi unreachable), when the user explicitly
+  asks for Chromium or CDP/Playwright features, or for OS-window full-width
+  control that Zen cannot provide. The instant `play` wrapper tries Zen first
+  and falls back to Chromium automatically.
 - Zen is launched on demand by `scripts/start_spidy_zen.sh` with
   `--remote-debugging-port 6001`, `--remote-allow-origins '*'`, and
   `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` (needed for JS evaluation). The script
@@ -43,12 +48,12 @@ never claim you clicked or played something in one when you used the other.
 
 | Request | Browser / tool |
 |---|---|
-| `play <song>`, `play <video>`, `fullwidth` | Chromium via Playwright MCP |
-| `open <url>`, click/type/screenshot | Chromium via Playwright MCP |
+| `play <song>`, `play <video>` | Zen via `zen_play` (Chromium fallback) |
+| `open <url>`, browse a site | Zen via `zen_navigate` / `zen_eval` |
 | `open Zen` (explicit), browser task needing Zen | `zen_open`, then verify with `zen_tabs` |
 | `what's open in Zen`, `my Zen tabs` | `zen_tabs` |
 | `play <thing> in Zen` / `in Firefox` | `zen_play` with the resolved URL (never Chromium) |
-| `<thing> in Instagram / Zen` | `zen_tabs` first to find the tab, then `zen_eval` / `zen_play` in Zen |
+| `<thing> in Instagram / Zen` | `zen_tabs` first, then `zen_eval` / `zen_play` in Zen |
 
 "Play another one", "play it", "same one" are contextual — use the conversation
 and the last observed browser state; do not start a new, differently-worded task.

@@ -106,6 +106,9 @@ You have broad authorization, but:
 - Never invent product limitations, browser flags, debug ports, tool options, or
   "headless/automation only" behavior. Inspect real process arguments (`ps`), tool
   lists, and live state before saying something is impossible or unavailable.
+- Zen/Firefox is the user's primary browser for browsing and media; use its
+  tools first. Chromium is the fallback when Zen is unavailable or explicitly
+  requested. Never silently substitute Chromium for a Zen request.
 - The controlled Chromium is a normal non-headless browser with audio and the
   user's real profile. If the user hears no sound, check `video.muted`,
   `video.volume`, `paused`, the site's mute button, and the system sink with

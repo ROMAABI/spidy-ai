@@ -18,7 +18,7 @@ from core.fast import FastCommand, match_fast_command, run_fast_command
         ("screenshot", "Screenshot saved"),
         ("lock screen", "Screen locked"),
         ("play", "play"),
-        ("play asta edit in youtube", "Playing in Chromium: asta edit"),
+        ("play asta edit in youtube", "Playing in Zen: asta edit"),
         ("play dracula fullwidth", "Playing fullwidth: dracula"),
         ("play dracula on youtube fullwidth", "Playing fullwidth: dracula"),
         ("play dracula fullscreen", "Playing fullscreen: dracula"),
@@ -64,7 +64,7 @@ def test_platform_guard_uses_word_boundaries() -> None:
     # "dozen" contains "zen" as a substring but is not a browser name.
     command = match_fast_command("play dozen edits")
     assert command is not None
-    assert "spidy_chromium_play.py" in command.shell
+    assert "spidy_zen_play.py" in command.shell
 
 
 def test_fullwidth_with_pronoun_widens_current_video() -> None:
@@ -74,11 +74,12 @@ def test_fullwidth_with_pronoun_widens_current_video() -> None:
     assert "spidy_chromium_fullwidth.py" in command.shell
 
 
-def test_media_command_uses_chromium_bridge() -> None:
+def test_media_command_uses_zen_with_chromium_fallback() -> None:
     command = match_fast_command("play asta edit in youtube")
     assert command is not None
-    assert "spidy_chromium_play.py" in command.shell
+    assert "spidy_zen_play.py" in command.shell
     assert "mpv" not in command.shell
+    assert "spidy_chromium_play.py" not in command.shell  # fallback lives inside the wrapper
     assert "xdg-open" not in command.shell
     assert match_fast_command("play lo-fi on spotify") is not None
     assert match_fast_command("play ottam song") is not None
@@ -109,7 +110,7 @@ def test_fullwidth_command_uses_fullwidth_script() -> None:
     assert "--only" in only.shell
 
     # Plain playback must keep using the original light bridge script.
-    assert "spidy_chromium_play.py" in match_fast_command("play ottam song").shell
+    assert "spidy_zen_play.py" in match_fast_command("play ottam song").shell
 
 
 def test_chromium_scripts_unwrap_mcp_result_envelope() -> None:

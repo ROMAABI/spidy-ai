@@ -200,9 +200,9 @@ def match_fast_command(text: str) -> FastCommand | None:
         if _names_other_platform(raw) or _is_vague(query) or _has_context_cue(query):
             return None  # agent handles it with the logged-in session
         return _browser_command(
-            "spidy_chromium_play.py",
+            "spidy_zen_play.py",
             shlex.quote(query + " on youtube"),
-            f"Playing in Chromium: {query}",
+            f"Playing in Zen: {query}",
         )
 
     media = re.match(
@@ -213,7 +213,7 @@ def match_fast_command(text: str) -> FastCommand | None:
     if media:
         query = f"{media.group(1)} on {media.group(2)}"
         return _browser_command(
-            "spidy_chromium_play.py", shlex.quote(query), f"Playing in Chromium: {query}"
+            "spidy_zen_play.py", shlex.quote(query), f"Playing in Zen: {query}"
         )
 
     url = _URL_RE.search(raw)
@@ -304,9 +304,9 @@ def match_fast_command(text: str) -> FastCommand | None:
         if _names_other_platform(raw) or _is_vague(query) or _has_context_cue(query):
             return None
         return _browser_command(
-            "spidy_chromium_play.py",
+            "spidy_zen_play.py",
             shlex.quote(query + " on youtube"),
-            f"Playing in Chromium: {query}",
+            f"Playing in Zen: {query}",
         )
 
     match = _STAT_RE.match(raw)
