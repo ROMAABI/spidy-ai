@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime
 from typing import Any
 
 from core.tooling.computer import _run
+from core.tooling.hypr import ADDRESS_RE as _ADDRESS_RE
 from core.tooling.types import (
     ToolContext,
     ToolResult,
@@ -15,8 +15,6 @@ from core.tooling.types import (
     object_schema,
     string_prop,
 )
-
-_ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]+$")
 
 
 async def zen_screenshot(context: ToolContext, args: dict[str, Any]) -> ToolResult:

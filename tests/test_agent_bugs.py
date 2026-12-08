@@ -77,16 +77,19 @@ async def test_followup_rewrite_resolves_this_from_history() -> None:
 
 @pytest.mark.asyncio
 async def test_length_finish_reason_triggers_one_continuation() -> None:
-    class FakeProvider:
-        def __init__(self) -> None:
-            self.calls = 0
+    from core.providers import ProviderEvent
 
-        async def stream(self, messages, tools, **kwargs):
-            self.calls += 1
-            text = " GB + 256 GB costs ₹23,999 on Flipkart." if self.calls == 1 else ""
-            yield SimpleNamespace(type="text", text=text)
+    try:
+        from tests.helpers import FakeProvider
+    except ImportError:  # pragma: no cover - direct test-dir execution
+        from helpers import FakeProvider
 
-    provider = FakeProvider()
+    provider = FakeProvider(
+        [
+            [ProviderEvent(type="text", text=" GB + 256 GB costs ₹23,999 on Flipkart.")],
+            [ProviderEvent(type="text", text="")],
+        ]
+    )
     agent = object.__new__(AgentOrchestrator)
     agent.provider = provider
     agent.settings = SimpleNamespace(temperature=0.7)
@@ -109,27 +112,36 @@ def test_compact_tool_schema_keeps_tools_without_property_docs() -> None:
 async def test_truncated_tool_call_is_retried_with_larger_limit() -> None:
     from core.providers import ProviderEvent, ToolCall
 
-    class FakeProvider:
-        def __init__(self) -> None:
-            self.calls: list[int] = []
+    try:
+        from tests.helpers import FakeProvider
+    except ImportError:  # pragma: no cover - direct test-dir execution
+        from helpers import FakeProvider
 
-        async def stream(self, messages, tools, **kwargs):
-            max_tokens = kwargs["max_tokens"]
-            self.calls.append(max_tokens)
-            if len(self.calls) == 1:
-                broken = ToolCall(
-                    id="call_0",
-                    name="write", arguments={}, raw_arguments='{"path":"/tmp/x"',
-                    error="Could not parse tool arguments as JSON: {\"path\":\"/tmp/x\"",
-                )
-                yield ProviderEvent(type="tool_calls", tool_calls=[broken])
-                yield ProviderEvent(type="done", finish_reason="length")
-            else:
-                good = ToolCall(id="call_0", name="write", arguments={"path": "/tmp/x"}, raw_arguments='{"path":"/tmp/x"}')
-                yield ProviderEvent(type="tool_calls", tool_calls=[good])
-                yield ProviderEvent(type="done", finish_reason="stop")
-
-    provider = FakeProvider()
+    broken = ToolCall(
+        id="call_0",
+        name="write",
+        arguments={},
+        raw_arguments='{"path":"/tmp/x"',
+        error="Could not parse tool arguments as JSON: {\"path\":\"/tmp/x\"",
+    )
+    good = ToolCall(
+        id="call_0",
+        name="write",
+        arguments={"path": "/tmp/x"},
+        raw_arguments='{"path":"/tmp/x"}',
+    )
+    provider = FakeProvider(
+        [
+            [
+                ProviderEvent(type="tool_calls", tool_calls=[broken]),
+                ProviderEvent(type="done", finish_reason="length"),
+            ],
+            [
+                ProviderEvent(type="tool_calls", tool_calls=[good]),
+                ProviderEvent(type="done", finish_reason="stop"),
+            ],
+        ]
+    )
     agent = object.__new__(AgentOrchestrator)
     agent.provider = provider
     agent.registry = build_default_registry()
@@ -138,7 +150,7 @@ async def test_truncated_tool_call_is_retried_with_larger_limit() -> None:
 
     events = [event async for event in agent._stream_step([], state)]
 
-    assert provider.calls == [64, 128]
+    assert [k["max_tokens"] for k in provider.call_kwargs] == [64, 128]
     assert [event.type for event in events] == ["done"]
     assert state["tool_calls"][0].arguments == {"path": "/tmp/x"}
     assert state["finish_reason"] == "stop"

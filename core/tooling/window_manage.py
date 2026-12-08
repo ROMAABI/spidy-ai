@@ -6,12 +6,11 @@ actions on protected windows unless an explicit override flag is supplied.
 
 from __future__ import annotations
 
-import json
-import re
 from typing import Any
 
 from config.settings import Settings
 from core.tooling.computer import _run
+from core.tooling.hypr import ADDRESS_RE as _ADDRESS_RE, hypr_client, set_fullscreen_state
 from core.tooling.types import (
     ToolContext,
     ToolResult,
@@ -22,7 +21,6 @@ from core.tooling.types import (
     string_prop,
 )
 
-_ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]+$")
 _ACTIONS = {
     "maximize": ["fullscreenstate", "1", "1"],
     "fullscreen": ["fullscreenstate", "2", "2"],
@@ -43,17 +41,7 @@ def _blocklist(context: ToolContext) -> frozenset[str]:
 
 
 async def _client(address: str) -> dict[str, Any] | None:
-    code, out, _ = await _run(["hyprctl", "-j", "clients"], timeout=15)
-    if code:
-        return None
-    try:
-        clients = json.loads(out)
-    except ValueError:
-        return None
-    for client in clients:
-        if str(client.get("address") or "").lower() == address.lower():
-            return dict(client)
-    return None
+    return await hypr_client(address, runner=_run)
 
 
 def _state(client: dict[str, Any]) -> dict[str, Any]:
@@ -107,6 +95,22 @@ async def window_manage(context: ToolContext, args: dict[str, Any]) -> ToolResul
             return ToolResult.failure(
                 "w and h must be positive" if action == "resize" else "x and y must be non-negative"
             )
+
+    if action in ("maximize", "fullscreen"):
+        target_state = 1 if action == "maximize" else 2
+        dispatched, _confirmed, updated, detail = await set_fullscreen_state(
+            target_state,
+            address=address,
+            wait_seconds=0.0,
+            runner=_run,
+            client_getter=_client,
+            timeout=20,
+        )
+        if not dispatched:
+            return ToolResult.failure(f"hyprctl dispatch {action} failed: {detail}")
+        return ToolResult.success(
+            f"{action} applied to {address}", state=_state(updated or client), dispatch=detail
+        )
 
     command = ["hyprctl", "dispatch", *parts]
     if action != "switch-workspace":

@@ -7,9 +7,17 @@ import subprocess
 import httpx
 
 
+def _health_url(base_url: str) -> str:
+    return f"{base_url.rstrip('/')}/health"
+
+
+def _models_url(base_url: str) -> str:
+    return f"{base_url.rstrip('/')}/v1/models"
+
+
 def server_is_healthy(base_url: str) -> bool:
     try:
-        response = httpx.get(f"{base_url.rstrip('/')}/health", timeout=2)
+        response = httpx.get(_health_url(base_url), timeout=2)
         return response.is_success
     except Exception:
         return False
@@ -18,7 +26,7 @@ def server_is_healthy(base_url: str) -> bool:
 async def async_server_is_healthy(base_url: str) -> bool:
     try:
         async with httpx.AsyncClient(timeout=1.5) as client:
-            response = await client.get(f"{base_url.rstrip('/')}/health")
+            response = await client.get(_health_url(base_url))
             return response.is_success
     except Exception:
         return False
@@ -33,20 +41,23 @@ def clean_model_name(raw_name: str) -> str:
     return name
 
 
+def _extract_loaded_model(response: httpx.Response) -> str | None:
+    if not response.is_success:
+        return None
+    data = response.json()
+    models = data.get("data", []) or data.get("models", [])
+    if not models:
+        return None
+    raw = models[0].get("id") or models[0].get("name") or models[0].get("model")
+    return clean_model_name(raw) if raw else None
+
+
 def get_loaded_model(base_url: str) -> str | None:
     """Query llama.cpp server for the active loaded model name."""
     try:
-        response = httpx.get(f"{base_url.rstrip('/')}/v1/models", timeout=1.5)
-        if response.is_success:
-            data = response.json()
-            models = data.get("data", []) or data.get("models", [])
-            if models:
-                raw = models[0].get("id") or models[0].get("name") or models[0].get("model")
-                if raw:
-                    return clean_model_name(raw)
+        return _extract_loaded_model(httpx.get(_models_url(base_url), timeout=1.5))
     except Exception:
-        pass
-    return None
+        return None
 
 
 def get_server_context_limit(base_url: str, fallback: int = 32_768) -> int:
@@ -68,17 +79,9 @@ async def async_get_loaded_model(base_url: str) -> str | None:
     """Asynchronously query llama.cpp server for the active loaded model name."""
     try:
         async with httpx.AsyncClient(timeout=1.5) as client:
-            response = await client.get(f"{base_url.rstrip('/')}/v1/models")
-            if response.is_success:
-                data = response.json()
-                models = data.get("data", []) or data.get("models", [])
-                if models:
-                    raw = models[0].get("id") or models[0].get("name") or models[0].get("model")
-                    if raw:
-                        return clean_model_name(raw)
+            return _extract_loaded_model(await client.get(_models_url(base_url)))
     except Exception:
-        pass
-    return None
+        return None
 
 
 def find_llama_server_pids() -> list[int]:

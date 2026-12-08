@@ -14,6 +14,7 @@ import re
 import signal
 from typing import Any
 
+from core.tooling.hypr import ADDRESS_RE as _ADDRESS_RE
 from core.tooling.types import (
     ToolContext,
     ToolResult,
@@ -24,7 +25,6 @@ from core.tooling.types import (
 )
 
 _KEY_RE = re.compile(r"^[0-9:\s,+-]+$")
-_ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]+$")
 _SIGNALS = {"HUP": signal.SIGHUP, "INT": signal.SIGINT, "TERM": signal.SIGTERM, "KILL": signal.SIGKILL}
 
 

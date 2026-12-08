@@ -13,18 +13,10 @@ from core.tooling import ToolRegistry, ToolResult, ToolSpec
 from core.tools import WorkspaceTools
 from sessions.store import SessionStore
 
-
-class FakeProvider:
-    def __init__(self, scripts: list[list[ProviderEvent]]) -> None:
-        self.scripts = scripts
-        self.calls = 0
-        self.last_provider = "fake"
-
-    async def stream(self, messages, tools, **kwargs):
-        index = min(self.calls, len(self.scripts) - 1)
-        self.calls += 1
-        for event in self.scripts[index]:
-            yield event
+try:
+    from tests.helpers import FakeProvider
+except ImportError:  # pragma: no cover - direct test-dir execution
+    from helpers import FakeProvider
 
 
 def make_agent(tmp_path: Path, scripts, **kwargs) -> tuple[AgentOrchestrator, SessionStore, str, FakeProvider]:

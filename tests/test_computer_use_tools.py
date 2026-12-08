@@ -136,3 +136,56 @@ async def test_clipboard_roundtrip_restores_original(tmp_path: Path) -> None:
     finally:
         await clipboard_write(context, {"text": original})
     assert paste() == original
+
+
+@pytest.mark.asyncio
+async def test_window_manage_maximize_uses_shared_fullscreen_state(tmp_path: Path) -> None:
+    from core.tooling.window_manage import window_manage
+
+    context = ToolContext(root=tmp_path, settings=Settings(window_manage_blocklist=[]))
+    address = "0xdef456"
+    calls: list[list[str]] = []
+
+    async def fake_client(addr: str):
+        return {
+            "address": address, "class": "kitty", "title": "term",
+            "workspace": {"name": "1"}, "at": [0, 0], "size": [1920, 1080],
+            "fullscreen": 1, "floating": 0,
+        }
+
+    async def fake_run(args: list[str], timeout: int = 30):
+        calls.append(args)
+        return 0, "ok", ""
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(wm, "_client", fake_client)
+    monkeypatch.setattr(wm, "_run", fake_run)
+    try:
+        result = await window_manage(context, {"address": address, "action": "maximize"})
+        assert result.ok is True
+        assert calls[0][:2] == ["hyprctl", "eval"]
+        assert "fullscreen_state({internal=1, client=1, window=w})" in calls[0][2]
+        assert result.metadata["state"]["fullscreen"] == 1
+    finally:
+        monkeypatch.undo()
+
+
+@pytest.mark.asyncio
+async def test_hypr_set_fullscreen_state_confirms_active_window() -> None:
+    from core.tooling.hypr import set_fullscreen_state
+
+    calls: list[list[str]] = []
+
+    async def fake_run(args: list[str], timeout: int = 15):
+        calls.append(args)
+        if args[:2] == ["hyprctl", "eval"]:
+            return 0, "ok", ""
+        return 0, json.dumps({"address": "0x1", "class": "chromium", "fullscreen": 2}), ""
+
+    ok, confirmed, win, _err = await set_fullscreen_state(
+        2, address=None, wait_seconds=0.0, runner=fake_run
+    )
+    assert ok is True and confirmed is True
+    assert win and win["fullscreen"] == 2
+    assert "hl.get_active_window()" in calls[0][2]
+    assert calls[1] == ["hyprctl", "-j", "activewindow"]

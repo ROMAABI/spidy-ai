@@ -19,6 +19,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from core.tooling.media_js import PLAY_JS
 from core.tooling.types import (
     ToolContext,
     ToolResult,
@@ -34,16 +35,6 @@ DEFAULT_PORT = 6001
 def _candidate_urls(port: int = DEFAULT_PORT) -> list[str]:
     host = os.getenv("SPIDY_ZEN_DEBUG_HOST", "127.0.0.1")
     return [f"ws://{host}:{port}/session"]
-PLAY_JS = """(() => {
-  const v = document.querySelector('video, audio');
-  if (!v) return 'no-media';
-  v.muted = false;
-  v.volume = 1;
-  const attempt = v.play();
-  if (attempt && typeof attempt.catch === 'function') attempt.catch(() => {});
-  return { muted: v.muted, paused: v.paused, currentTime: v.currentTime,
-           title: document.title };
-})()"""
 
 
 class ZenBridge:
@@ -137,9 +128,14 @@ class ZenBridge:
                 await self._connect(port)
             try:
                 return await self._rpc(method, params)
-            except RuntimeError as exc:
-                # A stale session can be replaced once by reconnecting.
-                if "session" not in str(exc).lower():
+            except Exception as exc:
+                # A closed socket or stale session can be replaced once by reconnecting.
+                msg = str(exc).lower()
+                if (
+                    "session" not in msg
+                    and "closed" not in msg
+                    and "connectionclosed" not in type(exc).__name__.lower()
+                ):
                     raise
                 self._ws = None
                 await self._connect(port)
@@ -173,33 +169,36 @@ def _bidi_value(result: dict[str, Any]) -> Any:
     return item
 
 
-async def _evaluate(expression: str, context: str, port: int) -> Any:
+async def eval_bidi(
+    expression: str,
+    context: str,
+    port: int = DEFAULT_PORT,
+    *,
+    bridge: ZenBridge | None = None,
+    activate: bool = True,
+) -> Any:
+    """Evaluate a JS expression in a Zen BiDi context, retrying without userActivation if unsupported."""
+    active_bridge = bridge if bridge is not None else _bridge
+    params: dict[str, Any] = {
+        "expression": expression,
+        "target": {"context": context},
+        "awaitPromise": True,
+        "resultOwnership": "none",
+    }
+    if activate:
+        params["userActivation"] = True
     try:
-        result = await _bridge.call(
-            "script.evaluate",
-            {
-                "expression": expression,
-                "target": {"context": context},
-                "awaitPromise": True,
-                "resultOwnership": "none",
-                "userActivation": True,
-            },
-            port,
-        )
+        result = await active_bridge.call("script.evaluate", params, port)
     except RuntimeError as exc:
-        if "useractivation" not in str(exc).lower():
+        if not activate or "useractivation" not in str(exc).lower():
             raise
-        result = await _bridge.call(
-            "script.evaluate",
-            {
-                "expression": expression,
-                "target": {"context": context},
-                "awaitPromise": True,
-                "resultOwnership": "none",
-            },
-            port,
-        )
+        params.pop("userActivation", None)
+        result = await active_bridge.call("script.evaluate", params, port)
     return _bidi_value(result)
+
+
+async def _evaluate(expression: str, context: str, port: int) -> Any:
+    return await eval_bidi(expression, context, port)
 
 
 async def _current_context(port: int) -> str:
@@ -320,20 +319,46 @@ FULLSCREEN_JS = """(() => {
 FULLSCREEN_CHECK = "() => Boolean(document.fullscreenElement)"
 
 
+async def fullscreen_context(
+    context: str, port: int = DEFAULT_PORT, *, bridge: ZenBridge | None = None
+) -> str:
+    """Request fullscreen on the tab's media element and confirm within 5s."""
+    result = await eval_bidi(FULLSCREEN_JS, context, port, bridge=bridge, activate=True)
+    if result in ("no-video", None):
+        return "no-video"
+    for _ in range(10):
+        if await eval_bidi(FULLSCREEN_CHECK, context, port, bridge=bridge, activate=False) is True:
+            return "fullscreen"
+        await asyncio.sleep(0.5)
+    return "not-confirmed"
+
+
+async def play_context(
+    context: str, port: int = DEFAULT_PORT, *, bridge: ZenBridge | None = None
+) -> str:
+    """Poll media state in a tab, unmuting/playing until active playback starts."""
+    status = "no-media"
+    for _ in range(20):
+        status = str(await eval_bidi(STATUS_JS, context, port, bridge=bridge, activate=False) or "")
+        if "unmuted|playing|" in status and not status.startswith("unmuted|playing|0.0|"):
+            break
+        await eval_bidi(PLAY_JS, context, port, bridge=bridge, activate=True)
+        await asyncio.sleep(1)
+    return status
+
+
 async def zen_fullscreen(context: ToolContext, args: dict[str, Any]) -> ToolResult:
     """Put the current Zen media tab into fullscreen and verify it."""
     try:
         port = _port(args)
         target = await _current_context(port)
-        result = await _evaluate(FULLSCREEN_JS, target, port)
-        if result in ("no-video", None):
-            return ToolResult.failure("No video in the current Zen tab")
-        for _ in range(10):
-            if await _evaluate(FULLSCREEN_CHECK, target, port) is True:
-                return ToolResult.success("Playing in Zen: fullscreen")
-            await asyncio.sleep(0.5)
+        outcome = await fullscreen_context(target, port)
     except Exception as exc:  # noqa: BLE001
         return ToolResult.failure(f"{type(exc).__name__}: {exc}")
+    if outcome == "no-video":
+        return ToolResult.failure("No video in the current Zen tab")
+    if outcome == "fullscreen":
+        return ToolResult.success("Playing in Zen: fullscreen")
     return ToolResult.failure("Zen fullscreen was requested but not confirmed")
 
 
@@ -353,13 +378,7 @@ async def zen_play(context: ToolContext, args: dict[str, Any]) -> ToolResult:
             )
         else:
             context = await _current_context(port)
-        status = "no-media"
-        for _ in range(20):
-            status = str(await _evaluate(STATUS_JS, context, port) or "")
-            if "unmuted|playing|" in status and not status.startswith("unmuted|playing|0.0|"):
-                break
-            await _evaluate(PLAY_JS, context, port)
-            await asyncio.sleep(1)
+        status = await play_context(context, port)
     except Exception as exc:  # noqa: BLE001
         return ToolResult.failure(f"{type(exc).__name__}: {exc}")
     if "unmuted|playing" not in status:
@@ -432,4 +451,16 @@ def zen_tools() -> list[ToolSpec]:
     ]
 
 
-__all__ = ["ZenBridge", "DEFAULT_PORT", "list_tabs", "zen_tools"]
+__all__ = [
+    "DEFAULT_PORT",
+    "FULLSCREEN_CHECK",
+    "FULLSCREEN_JS",
+    "PLAY_JS",
+    "STATUS_JS",
+    "ZenBridge",
+    "eval_bidi",
+    "fullscreen_context",
+    "list_tabs",
+    "play_context",
+    "zen_tools",
+]

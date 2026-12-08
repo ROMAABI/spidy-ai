@@ -53,3 +53,54 @@ async def test_zen_open_reports_launch_failure(monkeypatch, ctx) -> None:
     result = await zen.zen_open(ctx, {})
     assert result.ok is False
     assert "occupied" in result.output
+
+
+@pytest.mark.asyncio
+async def test_eval_bidi_retries_without_user_activation(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    async def fake_call(method: str, params: dict, port: int) -> dict:
+        calls.append({"method": method, "params": dict(params), "port": port})
+        if params.get("userActivation"):
+            raise RuntimeError("Zen BiDi script.evaluate failed: userActivation unsupported")
+        return {"result": {"value": "ok"}}
+
+    monkeypatch.setattr(zen._bridge, "call", fake_call)
+    assert await zen.eval_bidi(zen.PLAY_JS, "ctx-1", 6001) == "ok"
+    assert calls[0]["params"].get("userActivation") is True
+    assert "userActivation" not in calls[1]["params"]
+
+
+@pytest.mark.asyncio
+async def test_zen_session_uses_shared_zen_helpers(monkeypatch) -> None:
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "spidy_zen_session",
+        Path(__file__).resolve().parent.parent / "scripts" / "spidy_zen_session.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    session = module.ZenSession()
+    session.context = "ctx-1"
+    seen: list[str] = []
+
+    async def fake_call(method: str, params: dict, port: int) -> dict:
+        expr = str(params.get("expression") or "")
+        seen.append(expr)
+        if expr == zen.FULLSCREEN_JS:
+            return {"result": {"value": "requested"}}
+        if expr == zen.FULLSCREEN_CHECK:
+            return {"result": {"value": True}}
+        return {"result": {"value": "unmuted|playing|1.5|Demo"}}
+
+    monkeypatch.setattr(session.bridge, "call", fake_call)
+    assert await session.fullscreen() == "fullscreen"
+    assert seen == [zen.FULLSCREEN_JS, zen.FULLSCREEN_CHECK]
+
+    seen.clear()
+    assert await session.play("https://www.youtube.com/watch?v=123") == "unmuted|playing|1.5|Demo"
+    assert zen.STATUS_JS in seen

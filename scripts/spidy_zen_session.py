@@ -18,35 +18,15 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from core.tooling.zen import ZenBridge  # noqa: E402
+from core.tooling.zen import (  # noqa: E402
+    DEFAULT_PORT,
+    ZenBridge,
+    fullscreen_context,
+    play_context,
+)
 
 SOCKET = Path(os.getenv("XDG_RUNTIME_DIR", "/tmp")) / "spidy-zen.sock"
 IDLE_SECONDS = 1800
-STATUS_JS = """(() => {
-  const v = document.querySelector('video, audio');
-  if (!v) return 'no-media';
-  return `${v.muted ? 'muted' : 'unmuted'}|${v.paused ? 'paused' : 'playing'}|` +
-         `${v.currentTime.toFixed(1)}|${document.title}`;
-})()"""
-PLAY_JS = """(() => {
-  const v = document.querySelector('video, audio');
-  if (!v) return 'no-media';
-  v.muted = false;
-  v.volume = 1;
-  const attempt = v.play();
-  if (attempt && typeof attempt.catch === 'function') attempt.catch(() => {});
-  return 'playing';
-})()"""
-
-
-FULLSCREEN_JS = """(() => {
-  const v = document.querySelector('video, audio');
-  if (!v) return 'no-video';
-  if (document.fullscreenElement) return 'already';
-  v.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
-  return 'requested';
-})()"""
-FULLSCREEN_CHECK = "() => Boolean(document.fullscreenElement)"
 
 
 class ZenSession:
@@ -59,19 +39,17 @@ class ZenSession:
         async with self._lock:
             if not self.context:
                 return "no video tab"
-            result = await self._eval(FULLSCREEN_JS, activate=True)
-            if result in ("no-video", None):
+            outcome = await fullscreen_context(self.context, DEFAULT_PORT, bridge=self.bridge)
+            if outcome == "no-video":
                 return "no video in tab"
-            for _ in range(10):
-                if await self._eval(FULLSCREEN_CHECK) is True:
-                    return "fullscreen"
-                await asyncio.sleep(0.5)
+            if outcome == "fullscreen":
+                return "fullscreen"
             return "fullscreen not confirmed"
 
     async def play(self, url: str) -> str:
         async with self._lock:
             if not self.context:
-                tree = await self._call("browsingContext.getTree", {}, 6001)
+                tree = await self.bridge.call("browsingContext.getTree", {}, DEFAULT_PORT)
                 contexts = tree.get("contexts") or []
                 usable = [
                     context for context in contexts
@@ -80,57 +58,18 @@ class ZenSession:
                 if usable:
                     self.context = str(usable[0].get("context"))
                 else:
-                    created = await self._call(
-                        "browsingContext.create", {"type": "tab"}, 6001
+                    created = await self.bridge.call(
+                        "browsingContext.create", {"type": "tab"}, DEFAULT_PORT
                     )
                     self.context = str(created.get("context") or "")
             if not self.context:
                 raise RuntimeError("Zen returned no browsing context")
-            await self._call(
+            await self.bridge.call(
                 "browsingContext.navigate",
                 {"context": self.context, "url": url, "wait": "none"},
-                6001,
+                DEFAULT_PORT,
             )
-            status = "no-media"
-            for _ in range(20):
-                status = str(
-                    await self._eval(STATUS_JS)
-                    or ""
-                )
-                if "unmuted|playing|" in status and not status.startswith("unmuted|playing|0.0|"):
-                    return status
-                await self._eval(PLAY_JS, activate=True)
-                await asyncio.sleep(1)
-            return status
-
-    async def _call(self, method: str, params: dict, port: int = 6001) -> dict:
-        try:
-            return await self.bridge.call(method, params, port)
-        except Exception as exc:  # noqa: BLE001 - reconnect once on a dead socket
-            if "closed" not in str(exc).lower() and "ConnectionClosed" not in str(exc):
-                raise
-            self.bridge._ws = None
-            await self.bridge._connect(port)
-            return await self.bridge.call(method, params, port)
-
-    async def _eval(self, expression: str, activate: bool = False) -> Any:
-        params: dict[str, Any] = {
-            "expression": expression,
-            "target": {"context": self.context},
-            "awaitPromise": True,
-            "resultOwnership": "none",
-        }
-        if activate:
-            params["userActivation"] = True
-        try:
-            result = await self._call("script.evaluate", params, 6001)
-        except RuntimeError as exc:
-            if not activate or "useractivation" not in str(exc).lower():
-                raise
-            params.pop("userActivation", None)
-            result = await self._call("script.evaluate", params, 6001)
-        value = (result.get("result") or {}).get("value")
-        return value
+            return await play_context(self.context, DEFAULT_PORT, bridge=self.bridge)
 
 
 async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

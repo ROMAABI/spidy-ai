@@ -14,6 +14,7 @@ import type { TestRendererSetup } from "@opentui/core/testing"
 import { SpidyClient } from "./api"
 import { createChat } from "./chat"
 import { App } from "./app"
+import { sseResponse } from "./test-helpers"
 import { activeThemeId, activeThemeMode, setTheme, setThemeMode } from "./theme"
 
 // Theme changes persist to prefs; keep them out of the real user config.
@@ -62,19 +63,6 @@ const COMMANDS = {
     // Server-side commands the client does not implement must still surface.
     { name: "/compact", description: "Compact the conversation" },
   ],
-}
-
-function sseResponse(events: string[]): Response {
-  const encoder = new TextEncoder()
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const event of events) controller.enqueue(encoder.encode(`data: ${event}\n\n`))
-      controller.close()
-    },
-  })
-  return new Response(body, {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
-  })
 }
 
 interface MockServer {

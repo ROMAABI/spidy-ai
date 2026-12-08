@@ -19,17 +19,8 @@ from urllib.parse import quote_plus
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.tooling.browser import browser_call  # noqa: E402
+from core.tooling.media_js import PLAY_FN as PLAY  # noqa: E402
 from utils.paths import state_dir  # noqa: E402
-
-PLAY = """() => {
-  const media = document.querySelector('video, audio');
-  if (!media) return 'no-media';
-  media.muted = false;
-  media.volume = 1;
-  const attempt = media.play();
-  if (attempt && typeof attempt.catch === 'function') attempt.catch(() => {});
-  return media.paused ? 'paused' : 'playing';
-}"""
 
 CHECK = "() => Boolean(document.querySelector('video, audio'))"
 TITLE = "() => document.title"
@@ -143,11 +134,11 @@ async def resolve_in_browser(query: str) -> str | None:
     return None
 
 
-async def resolve_playback_url(target: str) -> tuple[str, str]:
-    """Resolve what to play. Returns (url, how-it-was-resolved)."""
+def _resolve_url_parts(target: str) -> tuple[str, str, str | None]:
+    """Resolve static routes and YouTube cache/yt-dlp before optional browser fallback."""
     raw = target.strip()
     if re.match(r"^https?://", raw, re.I):
-        return raw, "direct url"
+        return raw, "direct url", None
 
     lowered = raw.lower()
     if "youtube" in lowered or "youtu.be" in lowered:
@@ -155,48 +146,36 @@ async def resolve_playback_url(target: str) -> tuple[str, str]:
         key = f"youtube:{query.lower()}"
         cached = cache_read().get(key)
         if cached:
-            return cached, "cache"
+            return cached, "cache", None
         url = _safe_lookup(query)
         if url:
             cache_write(key, url)
-            return url, "yt-dlp"
-        url = await resolve_in_browser(query)
-        if url:
-            cache_write(key, url)
-            return url, "browser search"
-        raise RuntimeError(
-            f"could not resolve '{query}' on YouTube: yt-dlp and browser search both failed"
-        )
+            return url, "yt-dlp", None
+        return "https://www.youtube.com/results?search_query=" + quote_plus(query), "youtube search", query
     if "spotify" in lowered:
-        query = clean_query(raw)
-        return "https://open.spotify.com/search/" + quote_plus(query), "spotify search"
+        return "https://open.spotify.com/search/" + quote_plus(clean_query(raw)), "spotify search", None
     if "soundcloud" in lowered:
-        query = clean_query(raw)
-        return "https://soundcloud.com/search?q=" + quote_plus(query), "soundcloud search"
-    return "https://duckduckgo.com/?q=" + quote_plus(raw), "web search"
+        return "https://soundcloud.com/search?q=" + quote_plus(clean_query(raw)), "soundcloud search", None
+    return "https://duckduckgo.com/?q=" + quote_plus(raw), "web search", None
+
+
+async def resolve_playback_url(target: str) -> tuple[str, str]:
+    """Resolve what to play. Returns (url, how-it-was-resolved)."""
+    url, how, unresolved_youtube = _resolve_url_parts(target)
+    if unresolved_youtube is None:
+        return url, how
+    found = await resolve_in_browser(unresolved_youtube)
+    if found:
+        cache_write(f"youtube:{unresolved_youtube.lower()}", found)
+        return found, "browser search"
+    raise RuntimeError(
+        f"could not resolve '{unresolved_youtube}' on YouTube: yt-dlp and browser search both failed"
+    )
 
 
 def resolve_url(target: str) -> str:
     """Synchronous best-effort resolution (kept for simple callers)."""
-    raw = target.strip()
-    if re.match(r"^https?://", raw, re.I):
-        return raw
-    lowered = raw.lower()
-    if "youtube" in lowered or "youtu.be" in lowered:
-        query = clean_query(raw)
-        cached = cache_read().get(f"youtube:{query.lower()}")
-        if cached:
-            return cached
-        found = _safe_lookup(query)
-        if found:
-            cache_write(f"youtube:{query.lower()}", found)
-            return found
-        return "https://www.youtube.com/results?search_query=" + quote_plus(query)
-    if "spotify" in lowered:
-        return "https://open.spotify.com/search/" + quote_plus(clean_query(raw))
-    if "soundcloud" in lowered:
-        return "https://soundcloud.com/search?q=" + quote_plus(clean_query(raw))
-    return "https://duckduckgo.com/?q=" + quote_plus(raw)
+    return _resolve_url_parts(target)[0]
 
 
 async def wait_for_media() -> str:

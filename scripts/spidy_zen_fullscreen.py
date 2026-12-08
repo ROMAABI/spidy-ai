@@ -4,26 +4,17 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
-from typing import Any
+from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
-async def _clients() -> list[dict[str, Any]]:
-    proc = await asyncio.create_subprocess_exec(
-        "hyprctl", "-j", "clients",
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-    )
-    out, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
-    try:
-        data = json.loads(out)
-    except ValueError:
-        return []
-    return [item for item in data if isinstance(item, dict)]
+from core.tooling.hypr import hypr_clients, set_fullscreen_state  # noqa: E402
 
 
 async def main() -> int:
-    clients = await _clients()
+    clients = await hypr_clients()
     zen = [
         client for client in clients
         if "zen" in str(client.get("class") or "").lower()
@@ -40,25 +31,13 @@ async def main() -> int:
         return 1
     target = media[-1]
     address = str(target.get("address") or "")
-    expression = (
-        f"local w=hl.get_window('address:{address}'); "
-        "hl.dispatch(hl.dsp.window.fullscreen_state({internal=2, client=2, window=w}))"
+    dispatched, confirmed, _updated, err = await set_fullscreen_state(
+        2, address=address, wait_seconds=1.0
     )
-    proc = await asyncio.create_subprocess_exec(
-        "hyprctl", "eval", expression,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
-    out, err = await asyncio.wait_for(proc.communicate(), timeout=10)
-    if proc.returncode:
-        print(f"hyprctl failed: {err.decode(errors='replace').strip()}", file=sys.stderr)
+    if not dispatched:
+        print(f"hyprctl failed: {err}", file=sys.stderr)
         return 2
-    await asyncio.sleep(1)
-    after = await _clients()
-    current = next(
-        (client for client in after if str(client.get("address") or "").lower() == address.lower()),
-        None,
-    )
-    if not current or int(current.get("fullscreen") or 0) != 2:
+    if not confirmed:
         print("Zen fullscreen not confirmed", file=sys.stderr)
         return 3
     print("fullscreen")
