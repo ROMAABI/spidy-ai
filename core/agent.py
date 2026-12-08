@@ -474,6 +474,8 @@ class AgentOrchestrator:
         mutation_seen = False
         idle_steps = 0
         idle_nudged = False
+        empty_search_streak = 0
+        search_nudged = False
         # Latency audit for this turn.
         turn_started = time.monotonic()
         first_token_at: float | None = None
@@ -621,6 +623,10 @@ class AgentOrchestrator:
             text = "".join(state["text"])
             reasoning = "".join(state["reasoning"])
             tool_calls: list[ToolCall] = state["tool_calls"] or []
+            # Some NIM reasoning models emit reasoning but no final text. Use it
+            # as the answer rather than ending the turn with "no final answer".
+            if not text.strip() and not tool_calls and reasoning.strip():
+                text = reasoning.strip()
             if reasoning:
                 yield AgentEvent("reasoning_done", reasoning)
             yield AgentEvent(
@@ -776,6 +782,12 @@ class AgentOrchestrator:
                     tool_ms += float(exec_ms)
                     tool_count += 1
                 self._track_failure(unresolved, call, result)
+                if call.name == "web_search":
+                    empty_search_streak = (
+                        empty_search_streak + 1
+                        if "No reliable results" in result.output
+                        else 0
+                    )
                 if result.ok:
                     if self._is_mutating_call(call, result):
                         step_mutated = True
@@ -822,6 +834,19 @@ class AgentOrchestrator:
                 idle_nudged = False
             elif mutation_seen:
                 idle_steps += 1
+
+            if empty_search_streak >= 2 and not search_nudged:
+                search_nudged = True
+                conversation.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "Web search returned no results twice. Answer directly "
+                            "from what you know; do not call web_search again."
+                        ),
+                    }
+                )
+                yield AgentEvent("loop_warning", {"reason": "empty_web_search"})
 
             if repeat_count >= 3 and signature not in nudged_signatures:
                 nudged_signatures.add(signature)

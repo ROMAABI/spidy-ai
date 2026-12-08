@@ -150,6 +150,29 @@ def test_zero_max_steps_removes_tool_step_cap(tmp_path: Path) -> None:
     assert not any("step limit" in str(event.content).lower() for event in events)
 
 
+def test_reasoning_only_step_completes_the_task(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("AAA\n")
+    scripts = [
+        [
+            ProviderEvent(
+                "tool_calls",
+                tool_calls=[ToolCall(id="c1", name="read", arguments={"path": "a.txt"})],
+            ),
+            ProviderEvent("done", finish_reason="tool_calls"),
+        ],
+        [
+            ProviderEvent("reasoning", text="The file contains AAA."),
+            ProviderEvent("done", finish_reason="stop"),
+        ],
+    ]
+    agent, store, session_id, _ = make_agent(tmp_path, scripts)
+    events = asyncio.run(collect(agent, store, session_id))
+
+    assert events[-1].type == "complete"
+    assert events[-1].content == "The file contains AAA."
+    assert "stopped without a final answer" not in events[-1].content
+
+
 def test_agent_denied_permission_does_not_run_tool(tmp_path: Path) -> None:
     async def deny(request):
         return "deny"
