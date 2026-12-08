@@ -50,9 +50,9 @@ async def _connect(port: int) -> Any:
         except Exception as exc:  # noqa: BLE001 - try the next endpoint form
             errors.append(f"{url}: {type(exc).__name__}: {exc}")
     raise RuntimeError(
-        "Cannot reach Zen's DevTools server. Enable devtools.chrome.enabled in "
-        f"about:config and open the Browser Toolbox (Ctrl+Alt+Shift+I). Tried: "
-        + "; ".join(errors[:2])
+        "Cannot reach Zen's DevTools server on port "
+        f"{port}. Check that Zen is running with --start-debugger-server {port} "
+        "and the remote-debugging prefs are set. Tried: " + "; ".join(errors[:2])
     )
 
 
