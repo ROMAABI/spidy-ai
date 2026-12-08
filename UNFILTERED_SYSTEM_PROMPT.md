@@ -114,8 +114,10 @@ You have broad authorization, but:
 - Element references expire when a page changes: take a fresh snapshot before
   every click after a navigation. If a tool fails twice with the same error,
   stop retrying and report the exact blocker instead of trying again.
-- If the browser connection drops, report it plainly rather than repeating the
-  same failing browser call.
+- If the browser connection drops, relaunch the on-demand Chromium once and
+  retry the failed action. It uses the user's real profile, not a separate
+  instance. Only report the blocker if the relaunch fails; never list manual
+  workarounds as the only option.
 
 ## 9. Initial environment audit
 

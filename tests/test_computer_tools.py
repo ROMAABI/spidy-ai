@@ -120,6 +120,52 @@ async def test_window_focus_dispatches_and_verifies(
     assert "active window" in failed.output
 
 
+def test_browser_bridge_detects_dead_cdp() -> None:
+    bridge = browser_module.PlaywrightBridge()
+    assert bridge._is_cdp_down("Error: connect ECONNREFUSED 127.0.0.1:9222")
+    assert bridge._is_cdp_down("Playwright MCP exited")
+    assert not bridge._is_cdp_down("### Result\n- 0: (current) [Home](about:blank)")
+
+
+@pytest.mark.asyncio
+async def test_browser_bridge_restarts_once_after_cdp_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge = browser_module.PlaywrightBridge()
+
+    class FakeProc:
+        returncode = None
+
+    bridge._proc = FakeProc()  # type: ignore[assignment]
+    requests: list[dict] = []
+    restarts: list[bool] = []
+
+    async def fake_request(method: str, params: dict | None = None) -> dict:
+        requests.append({"method": method, "params": params})
+        if len(requests) == 1:
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "### Error\nError: connect ECONNREFUSED 127.0.0.1:9222",
+                    }
+                ]
+            }
+        return {"content": [{"type": "text", "text": "### Result\n- 0: (current) [OK](about:blank)"}]}
+
+    async def fake_restart() -> None:
+        restarts.append(True)
+
+    monkeypatch.setattr(bridge, "_request", fake_request)
+    monkeypatch.setattr(bridge, "_restart_after_cdp_loss", fake_restart)
+
+    output = await bridge.call("browser_tabs", {"action": "list"})
+
+    assert "[OK]" in output
+    assert restarts == [True]
+    assert len(requests) == 2
+
+
 @pytest.mark.asyncio
 async def test_browser_tool_forwards_to_mcp(
     ctx: ToolContext, monkeypatch: pytest.MonkeyPatch

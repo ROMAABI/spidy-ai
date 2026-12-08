@@ -72,10 +72,33 @@ class PlaywrightBridge:
 
     @staticmethod
     def _is_cdp_down(message: str) -> bool:
-        lowered = message.lower()
+        lowered = (message or "").lower()
+        if "playwright mcp exited" in lowered:
+            return True
         return "econnrefused" in lowered or (
             "127.0.0.1:9222" in lowered and "connect" in lowered
         )
+
+    @staticmethod
+    def _result_text(result: dict[str, Any]) -> str:
+        return "\n".join(
+            str(item.get("text") or "")
+            for item in (result.get("content") or [])
+            if isinstance(item, dict) and item.get("type") == "text"
+        )
+
+    async def _restart_after_cdp_loss(self) -> None:
+        """Drop the stale MCP session, relaunch Chromium on demand, retry once."""
+        proc = self._proc
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=5)
+            except Exception:  # noqa: BLE001 - best effort teardown
+                pass
+        self._proc = None
+        self._ensure_cdp()
+        await self._start()
 
     @staticmethod
     def _ensure_cdp() -> None:
@@ -192,12 +215,16 @@ class PlaywrightBridge:
                 result = await self._request(
                     "tools/call", {"name": tool, "arguments": args or {}}
                 )
+                # MCP reports tool errors as normal results with isError set, so
+                # inspect the text too — not just raised exceptions.
+                if self._is_cdp_down(self._result_text(result)):
+                    raise RuntimeError(self._result_text(result))
             except RuntimeError as exc:
-                # The MCP server can outlive Chromium. Recover once by restarting
-                # the browser instead of leaving the model to retry blindly.
+                # The MCP server can outlive Chromium. Recover once by relaunching
+                # the browser on demand instead of retrying the same dead session.
                 if not self._is_cdp_down(str(exc)):
                     raise
-                self._ensure_cdp()
+                await self._restart_after_cdp_loss()
                 result = await self._request(
                     "tools/call", {"name": tool, "arguments": args or {}}
                 )
