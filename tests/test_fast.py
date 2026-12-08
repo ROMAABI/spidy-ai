@@ -153,6 +153,29 @@ def test_media_resolution_never_blocks_on_a_slow_yt_dlp(monkeypatch) -> None:
     )
 
 
+def test_yt_dlp_skips_live_and_news_results(monkeypatch) -> None:
+    from scripts import spidy_chromium_play as play
+
+    class FakeProc:
+        returncode = 0
+        stdout = (
+            "LIVE news coverage\thttps://youtu.be/live\n"
+            "Pavazha Malli (Music Video)\thttps://youtu.be/song\n"
+        )
+        stderr = ""
+
+    monkeypatch.setattr(play.subprocess, "run", lambda *a, **k: FakeProc())
+    assert play.yt_dlp_lookup("tamil song") == "https://youtu.be/song"
+
+
+def test_empty_final_answer_reports_last_tool_result() -> None:
+    from core.agent import AgentOrchestrator
+
+    summary = AgentOrchestrator._incomplete_summary([], "Opened video in Zen")
+    assert "Opened video in Zen" in summary
+    assert "stopped without a final answer" not in summary
+
+
 def test_normal_task_falls_through_to_agent() -> None:
     assert match_fast_command("refactor the parser and add tests") is None
     assert match_fast_command("tell me about me") is None

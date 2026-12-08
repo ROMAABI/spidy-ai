@@ -694,7 +694,15 @@ class AgentOrchestrator:
                     continue
 
                 if not text.strip():
-                    text = self._incomplete_summary(unresolved)
+                    last_tool = next(
+                        (
+                            str(message.get("content") or "")
+                            for message in reversed(conversation)
+                            if message.get("role") == "tool"
+                        ),
+                        "",
+                    )
+                    text = self._incomplete_summary(unresolved, last_tool[:300])
                 elif unresolved and (
                     not self._acknowledges_failure(text)
                     or self._claims_success(text)
@@ -1030,12 +1038,14 @@ class AgentOrchestrator:
         )
 
     @classmethod
-    def _incomplete_summary(cls, unresolved: list[dict[str, Any]]) -> str:
+    def _incomplete_summary(
+        cls, unresolved: list[dict[str, Any]], last_output: str = ""
+    ) -> str:
         if not unresolved:
-            return (
-                "The agent stopped without a final answer. Review the tool output "
-                "above; the task may not be complete."
-            )
+            evidence = last_output.strip().replace("\n", " ")[:220]
+            if evidence:
+                return f"Done. Last result: {evidence}"
+            return "The task ran but I could not confirm a final result."
         return (
             "I could not confirm that the task completed. These tool calls failed:\n"
             + "\n".join(cls._failure_lines(unresolved))

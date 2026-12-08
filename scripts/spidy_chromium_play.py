@@ -89,7 +89,7 @@ def yt_dlp_lookup(query: str) -> str | None:
         proc = subprocess.run(
             [
                 "yt-dlp", "--no-warnings", "--no-playlist", "--skip-download",
-                "--print", "webpage_url", f"ytsearch1:{query}",
+                "--print", "%(title)s\t%(webpage_url)s", f"ytsearch5:{query}",
             ],
             capture_output=True,
             text=True,
@@ -99,7 +99,16 @@ def yt_dlp_lookup(query: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     lines = (proc.stdout or "").strip().splitlines()
-    return lines[0].strip() if lines else None
+    for line in lines:
+        parts = line.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        title, url = parts[0].strip(), parts[1].strip()
+        lowered = title.lower()
+        if "live" in lowered or "news" in lowered or not url.startswith("http"):
+            continue
+        return url
+    return None
 
 
 def _safe_lookup(query: str) -> str | None:
