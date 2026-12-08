@@ -36,6 +36,30 @@ def test_session_roundtrip_with_metadata(tmp_path: Path) -> None:
     assert context[1]["tool_calls"][0]["id"] == "c1"
 
 
+def test_context_messages_keeps_recent_window_and_tool_pairs(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "sessions.sqlite3")
+    session_id = store.create_session("Test")
+    for index in range(40):
+        store.add_message(session_id, "user", f"old {index}")
+        store.add_message(session_id, "assistant", f"answer {index}")
+    store.add_message(
+        session_id,
+        "assistant",
+        "",
+        metadata={"tool_calls": [{"id": "c9", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+    )
+    store.add_message(session_id, "tool", "fresh result", tool_call_id="c9", name="read")
+
+    context = store.context_messages(session_id, max_messages=12)
+    assert any("older messages omitted" in str(item["content"]) for item in context if item["role"] == "system")
+    assert context[-1]["role"] == "tool"
+    assert context[-1]["tool_call_id"] == "c9"
+    assert context[-2]["role"] == "assistant"
+    assert context[-2]["tool_calls"][0]["id"] == "c9"
+    # The full transcript is untouched on disk.
+    assert len(store.messages(session_id)) == 82
+
+
 def test_checkpoint_context_starts_at_latest_checkpoint(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "sessions.sqlite3")
     session_id = store.create_session("Test")

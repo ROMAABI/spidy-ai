@@ -72,6 +72,63 @@ _STAT_RE = re.compile(
 _SHOT_RE = re.compile(r"^(take |capture )?screenshot$", re.I)
 _LOCK_RE = re.compile(r"^lock( screen)?$", re.I)
 
+# A request that names another platform is handled by the agent with browser
+# tools (it owns the logged-in session); the fast path must never silently
+# redirect it to YouTube.
+_OTHER_PLATFORMS = ("instagram", "tiktok", "facebook", "reels", "twitter", "x.com")
+# Words that carry no search intent: "play another video" is not a song title.
+_VAGUE_WORDS = frozenset(
+    {
+        "song", "songs", "video", "videos", "music", "track", "tracks", "tune",
+        "it", "this", "that", "them", "these", "those", "one", "another", "some",
+        "any", "now", "same", "next", "other", "current", "playing", "please",
+        "fullwidth", "full", "width", "screen", "mode",
+    }
+)
+# "play it in fullwidth" means the thing that is already playing.
+_CURRENT_ITEM = frozenset(
+    {
+        "it", "this", "that", "them", "these", "those", "the video", "the song",
+        "the music", "current video", "current song", "same video", "same song",
+        "current", "video", "song",
+    }
+)
+
+
+_CONTEXT_CUES = frozenset(
+    {
+        "it", "this", "that", "them", "these", "those", "another", "other",
+        "same", "again", "now", "current", "previous", "last", "more",
+    }
+)
+
+
+def _is_vague(query: str) -> bool:
+    """True when the wording has no real search intent of its own."""
+    words = re.findall(r"[a-z0-9']+", (query or "").lower())
+    if not words:
+        return True
+    return not any(word not in _VAGUE_WORDS for word in words)
+
+
+def _has_context_cue(query: str) -> bool:
+    """True when the request points back at prior conversation or current state."""
+    return any(
+        word in _CONTEXT_CUES for word in re.findall(r"[a-z0-9']+", (query or "").lower())
+    )
+
+
+def _means_current_item(query: str) -> bool:
+    """True when the phrase refers to what is already playing."""
+    cleaned = re.sub(r"[^a-z ]+", " ", (query or "").lower())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned in _CURRENT_ITEM
+
+
+def _names_other_platform(text: str) -> bool:
+    lowered = (text or "").lower()
+    return any(name in lowered for name in _OTHER_PLATFORMS)
+
 
 @dataclass
 class FastCommand:
@@ -104,6 +161,15 @@ def match_fast_command(text: str) -> FastCommand | None:
     if fullwidth:
         query = fullwidth.group(1).strip()
         is_fullscreen = bool(re.search(r"full[\s-]*screen", raw, re.I))
+        if _means_current_item(query):
+            # "play it in fullwidth" = widen what is already playing.
+            flag = "--fullscreen" if is_fullscreen else "--only"
+            label = "Fullscreen" if is_fullscreen else "Fullwidth"
+            return _browser_command(
+                "spidy_chromium_fullwidth.py", flag, f"{label} (current video)"
+            )
+        if _is_vague(query) or _has_context_cue(query) or _names_other_platform(raw):
+            return None  # let the agent ask or act with the right context
         flag = "--fullscreen" if is_fullscreen else ""
         label = "Playing fullscreen" if is_fullscreen else "Playing fullwidth"
         return _browser_command(
@@ -123,6 +189,8 @@ def match_fast_command(text: str) -> FastCommand | None:
     yt = _YOUTUBE_RE.match(raw)
     if yt:
         query = yt.group(1).strip()
+        if _names_other_platform(raw) or _is_vague(query) or _has_context_cue(query):
+            return None  # agent handles it with the logged-in session
         return _browser_command(
             "spidy_chromium_play.py",
             shlex.quote(query + " on youtube"),
@@ -211,6 +279,11 @@ def match_fast_command(text: str) -> FastCommand | None:
     match = _PLAY_SONG_RE.match(raw)
     if match:
         query = match.group(1).strip()
+        # A bare "play X" only means YouTube when X names something specific and
+        # no other platform was mentioned. "play another video" or
+        # "play spiderman edit in instagram" need the agent's context.
+        if _names_other_platform(raw) or _is_vague(query) or _has_context_cue(query):
+            return None
         return _browser_command(
             "spidy_chromium_play.py",
             shlex.quote(query + " on youtube"),

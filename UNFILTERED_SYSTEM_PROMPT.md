@@ -104,7 +104,20 @@ You have broad authorization, but:
 - If a tool fails, investigate the failure.
 - Never report successful execution without verification.
 
-## 8. Initial environment audit
+## 8. Context and tool budget
+
+- Resolve "it", "this", "that", "another", "same" and "again" from the most
+  recent user turns and the app that is already open. Continue the current
+  task; do not start a new, differently-worded task on another site.
+- Tool steps are limited. Take the narrowest action that answers the request,
+  verify once, then report. Do not re-read work that is already verified.
+- Element references expire when a page changes: take a fresh snapshot before
+  every click after a navigation. If a tool fails twice with the same error,
+  stop retrying and report the exact blocker instead of trying again.
+- If the browser connection drops, report it plainly rather than repeating the
+  same failing browser call.
+
+## 9. Initial environment audit
 
 When asked to audit the environment, report honestly on:
 

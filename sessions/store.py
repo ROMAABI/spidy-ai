@@ -10,6 +10,11 @@ from typing import Any
 from sessions.schema import SessionSummary
 from utils.paths import data_dir
 
+# Old tool output (browser snapshots, command logs) crowds out the user's
+# actual request. Keep the recent window in model context; the full transcript
+# remains on disk and in the UI.
+MAX_CONTEXT_MESSAGES = 48
+
 
 def format_session_timestamp(updated_at_str: str | None) -> str:
     """Format an SQLite timestamp into a relative human-readable label."""
@@ -213,11 +218,14 @@ class SessionStore:
             for row in rows
         ]
 
-    def context_messages(self, session_id: str) -> list[dict[str, Any]]:
+    def context_messages(
+        self, session_id: str, max_messages: int = MAX_CONTEXT_MESSAGES
+    ) -> list[dict[str, Any]]:
         """Return messages for model context, starting at the latest checkpoint.
 
         Tool calls stored in message metadata are rehydrated into the OpenAI
         assistant message shape so a resumed session keeps its tool history.
+        Only a recent window is sent to the model; old turns stay in the store.
         """
         all_messages = self.messages(session_id)
         start = 0
@@ -226,7 +234,29 @@ class SessionStore:
             if message.get("role") == "system" and metadata.get("kind") == "checkpoint":
                 start = index
         selected = all_messages[start:]
+        omitted = 0
+        prefix: list[dict[str, Any]] = []
+        if len(selected) > max(20, max_messages):
+            omitted = len(selected) - max_messages
+            tail = selected[-max_messages:]
+            # Never start with an orphan tool result: the assistant message that
+            # owns its tool_call_id would be missing and break the provider API.
+            while tail and tail[0].get("role") == "tool":
+                tail.pop(0)
+            if start and selected and selected[0].get("role") == "system":
+                prefix = [selected[0]]
+            selected = prefix + tail
         result: list[dict[str, Any]] = []
+        if omitted:
+            result.append(
+                {
+                    "role": "system",
+                    "content": (
+                        f"[Context window: {omitted} older messages omitted to keep the "
+                        "current request in focus. The full transcript remains in the session.]"
+                    ),
+                }
+            )
         for message in selected:
             item: dict[str, Any] = {
                 "role": message["role"],

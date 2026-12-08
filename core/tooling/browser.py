@@ -71,6 +71,13 @@ class PlaywrightBridge:
         return shlex.split(raw)
 
     @staticmethod
+    def _is_cdp_down(message: str) -> bool:
+        lowered = message.lower()
+        return "econnrefused" in lowered or (
+            "127.0.0.1:9222" in lowered and "connect" in lowered
+        )
+
+    @staticmethod
     def _ensure_cdp() -> None:
         """Start the dedicated Chromium if its CDP endpoint is not up."""
         try:
@@ -181,9 +188,19 @@ class PlaywrightBridge:
         async with self._lock:
             if self._proc is None or self._proc.returncode is not None:
                 await self._start()
-            result = await self._request(
-                "tools/call", {"name": tool, "arguments": args or {}}
-            )
+            try:
+                result = await self._request(
+                    "tools/call", {"name": tool, "arguments": args or {}}
+                )
+            except RuntimeError as exc:
+                # The MCP server can outlive Chromium. Recover once by restarting
+                # the browser instead of leaving the model to retry blindly.
+                if not self._is_cdp_down(str(exc)):
+                    raise
+                self._ensure_cdp()
+                result = await self._request(
+                    "tools/call", {"name": tool, "arguments": args or {}}
+                )
         parts: list[str] = []
         for item in result.get("content") or []:
             if not isinstance(item, dict):

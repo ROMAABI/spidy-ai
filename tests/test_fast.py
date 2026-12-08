@@ -32,6 +32,30 @@ def test_fast_commands_match(message: str, label: str) -> None:
     assert command.label.startswith(label)
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "play spiderman edit in instagram",
+        "play now with other spiderman video",
+        "play another video",
+        "play it",
+        "play this on youtube",
+        "play spiderman edits in tiktok",
+        "play another video fullwidth",
+    ],
+)
+def test_contextual_requests_fall_through_to_agent(message: str) -> None:
+    """The fast path has no conversation context — never guess what 'it' means."""
+    assert match_fast_command(message) is None
+
+
+def test_fullwidth_with_pronoun_widens_current_video() -> None:
+    command = match_fast_command("play it in fullwidth")
+    assert command is not None
+    assert "--only" in command.shell
+    assert "spidy_chromium_fullwidth.py" in command.shell
+
+
 def test_media_command_uses_chromium_bridge() -> None:
     command = match_fast_command("play asta edit in youtube")
     assert command is not None
