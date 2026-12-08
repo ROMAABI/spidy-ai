@@ -70,6 +70,12 @@ class AgentRuntime:
     def __init__(self, settings: Settings, store: SessionStore) -> None:
         self.settings = settings
         self.store = store
+        try:
+            from core.screen.record import purge_stale
+
+            purge_stale()
+        except Exception:  # noqa: BLE001 - stale-file cleanup must not block startup
+            pass
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._serve_loop, name="spidy-agent", daemon=True)
         self._started = threading.Event()
@@ -82,6 +88,20 @@ class AgentRuntime:
         self._runs: dict[str, AgentRun] = {}
         self._lock = threading.Lock()
         self._thread.start()
+        try:
+            from core.voice import voice_input
+
+            voice_input.configure(self.settings)
+
+            def submit_voice(text: str) -> None:
+                sessions = self.store.list_sessions()
+                if sessions:
+                    self.start(sessions[0].id, text)
+
+            voice_input.bind(on_transcript=submit_voice)
+            self._loop.call_soon_threadsafe(voice_input.start)
+        except Exception:  # noqa: BLE001 - voice input is optional
+            pass
         self._started.wait(5)
 
     # ── loop plumbing ───────────────────────────────────────────────────
@@ -446,6 +466,15 @@ class AgentRuntime:
                 extra_context=context,
                 sampling=run.sampling,
             )
+            from core.screen import screen_recorder, screen_watcher
+
+            screen_watcher.configure(self.settings)
+            orchestrator.screen_watcher = screen_watcher
+            orchestrator.task_id = run.run_id
+            orchestrator.vision = bool(
+                getattr(self.settings, "screen_watcher_vision", True)
+            )
+            run.emit({"type": "screen_state", "active": False, "recording": False})
             from core.attachments import multimodal_messages, recent_attachment_messages
 
             messages, stale = recent_attachment_messages(messages)
@@ -499,17 +528,28 @@ class AgentRuntime:
                     "run_id": run.run_id,
                 }
             )
-            async for event in orchestrator.run(messages):
-                if run.aborted:
-                    break
-                run.emit(
-                    {
-                        "type": event.type,
-                        "session_id": run.session_id,
-                        "run_id": run.run_id,
-                        "content": _json_safe(event.content),
-                    }
+            async def _task_deadline() -> None:
+                await asyncio.sleep(
+                    int(getattr(self.settings, "screen_watcher_task_timeout", 600))
                 )
+                run.aborted = True
+                self._cancel(run)
+
+            deadline_task = asyncio.create_task(_task_deadline())
+            try:
+                async for event in orchestrator.run(messages):
+                    if run.aborted:
+                        break
+                    run.emit(
+                        {
+                            "type": event.type,
+                            "session_id": run.session_id,
+                            "run_id": run.run_id,
+                            "content": _json_safe(event.content),
+                        }
+                    )
+            finally:
+                deadline_task.cancel()
             if run.aborted:
                 run.emit({"type": "aborted", "run_id": run.run_id})
         except asyncio.CancelledError:
@@ -524,6 +564,23 @@ class AgentRuntime:
                 }
             )
         finally:
+            # Task-scoped cleanup: watcher and any temporary recording always
+            # stop here — final answer, cancel, error and timeout paths alike.
+            try:
+                from core.screen import screen_recorder, screen_watcher
+
+                actions = await screen_recorder.cleanup(run.run_id)
+                screen_watcher.release_task(run.run_id)
+                run.emit(
+                    {
+                        "type": "screen_state",
+                        "active": screen_watcher.active,
+                        "recording": False,
+                        "cleanup": actions,
+                    }
+                )
+            except Exception:  # noqa: BLE001 - cleanup must never break a run
+                pass
             _CURRENT_RUN.reset(token)
             run.close()
             with self._lock:

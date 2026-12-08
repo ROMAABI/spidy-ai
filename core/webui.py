@@ -567,6 +567,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"enabled": self.spidy.settings.skills_enabled, "summary": self.spidy.agent.service_status("skills")})
         elif path == "/api/lsp/status":
             self._json({"enabled": self.spidy.settings.lsp_enabled, "status": self.spidy.agent.service_status("lsp")})
+        elif path == "/api/voice/status":
+            from core.voice import voice_input
+
+            self._json(voice_input.status())
         elif path == "/api/research/status":
             self._research_status()
         elif path == "/api/automations":
@@ -715,6 +719,7 @@ class _Handler(BaseHTTPRequestHandler):
             "tts_rate": getattr(settings, "tts_rate", "+30%"),
             "tts_volume": getattr(settings, "tts_volume", "+100%"),
             "tts_boost": getattr(settings, "tts_boost", 2.5),
+            "voice_input_enabled": getattr(settings, "voice_input_enabled", False),
             "context_max": self.spidy.context_limit,
             "max_steps": getattr(settings, "agent_max_steps", 10),
             "dist": self.spidy.dist.is_dir(),

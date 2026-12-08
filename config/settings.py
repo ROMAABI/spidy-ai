@@ -53,6 +53,26 @@ class Settings:
     agent_max_tokens: int = DEFAULT_MAX_TOKENS
     agent_parallel_tools: int = 4
     agent_tool_timeout: int = 180
+    window_manage_blocklist: list[str] = field(
+        default_factory=lambda: ["zen", "zen-browser"]
+    )
+    # Live screen awareness for agent tasks (memory only, never written to disk).
+    screen_watcher_enabled: bool = True
+    screen_watcher_vision: bool = True
+    screen_watcher_fps: float = 2.0
+    screen_watcher_seconds: int = 10
+    screen_watcher_max_width: int = 1280
+    screen_watcher_task_timeout: int = 600
+    screen_watcher_monitor: str = ""
+    screen_watcher_blocklist: list[str] = field(
+        default_factory=lambda: ["keepassxc", "bitwarden", "1password", "password", "sign in", "login", "bank", "zoom", "meet.google.com", "microsoft teams"]
+    )
+    screen_record_enabled: bool = True
+    audio_max_volume: int = 100
+    notify_max_per_minute: int = 5
+    voice_input_enabled: bool = False
+    voice_input_hotkey: str = "ALT+V"
+    voice_input_max_seconds: int = 15
     provider: str = "auto"  # auto | native | prompt
     agent_warmup: bool = True
     context_limit: int = DEFAULT_CONTEXT_LIMIT
@@ -111,6 +131,34 @@ class Settings:
         )
         settings.compact_threshold = agent.get("compact_threshold", settings.compact_threshold)
         settings.compact_keep_tokens = agent.get("compact_keep_tokens", settings.compact_keep_tokens)
+
+        window_manage = data.get("window_manage", {})
+        blocklist = window_manage.get("blocklist")
+        if isinstance(blocklist, list):
+            settings.window_manage_blocklist = [str(item) for item in blocklist]
+
+        watcher = data.get("screen_watcher", {})
+        settings.screen_watcher_enabled = bool(watcher.get("enabled", settings.screen_watcher_enabled))
+        settings.screen_watcher_vision = bool(watcher.get("vision", settings.screen_watcher_vision))
+        try:
+            settings.screen_watcher_fps = max(0.2, min(float(watcher.get("fps", settings.screen_watcher_fps)), 10))
+            settings.screen_watcher_seconds = max(1, int(watcher.get("seconds", settings.screen_watcher_seconds)))
+            settings.screen_watcher_max_width = max(320, int(watcher.get("max_width", settings.screen_watcher_max_width)))
+            settings.screen_watcher_task_timeout = max(30, int(watcher.get("task_timeout", settings.screen_watcher_task_timeout)))
+        except (TypeError, ValueError):
+            pass
+        settings.screen_watcher_monitor = str(watcher.get("monitor", settings.screen_watcher_monitor))
+        watcher_blocklist = watcher.get("blocklist")
+        if isinstance(watcher_blocklist, list):
+            settings.screen_watcher_blocklist = [str(item) for item in watcher_blocklist]
+        settings.screen_record_enabled = bool(data.get("screen_record", {}).get("enabled", settings.screen_record_enabled))
+        audio = data.get("audio", {})
+        settings.audio_max_volume = max(0, min(int(audio.get("max_volume", settings.audio_max_volume)), 100))
+        settings.notify_max_per_minute = max(1, int(data.get("notify", {}).get("max_per_minute", settings.notify_max_per_minute)))
+        voice = data.get("voice_input", {})
+        settings.voice_input_enabled = bool(voice.get("enabled", settings.voice_input_enabled))
+        settings.voice_input_hotkey = str(voice.get("hotkey", settings.voice_input_hotkey))
+        settings.voice_input_max_seconds = max(1, int(voice.get("max_seconds", settings.voice_input_max_seconds)))
 
         permissions = data.get("permissions", {})
         settings.permission_mode = permissions.get("mode", settings.permission_mode)

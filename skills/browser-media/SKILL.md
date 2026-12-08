@@ -35,12 +35,28 @@ never claim you clicked or played something in one when you used the other.
   asks for Chromium or CDP/Playwright features, or for OS-window full-width
   control that Zen cannot provide. The instant `play` wrapper tries Zen first
   and falls back to Chromium automatically.
-- Zen is launched on demand by `scripts/start_spidy_zen.sh` with
-  `--remote-debugging-port 6001`, `--remote-allow-origins '*'`, and
-  `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` (needed for JS evaluation). The script
-  enables `remote.enabled` / `remote.active-protocols = 3` in the profile's
-  `user.js` without overwriting existing prefs. One BiDi session is reused per
-  process; if a stale one blocks it, the bridge restarts Zen once.
+- **Setup requirement:** BiDi must be enabled when Zen *starts* — the
+  `--remote-debugging-port` flag is ignored if Zen is already running, and
+  Firefox will not open port 6001 on a live instance. Put these in the profile's
+  `user.js` (`~/.config/zen/5ip0wwl8.Default Profile/user.js`) so every launch
+  starts the remote agent:
+  ```js
+  user_pref("remote.enabled", true);
+  user_pref("remote.active-protocols", 3);
+  user_pref("remote.port", 6001);
+  user_pref("remote.allow.origins", "*");
+  user_pref("remote.allow.hosts", "127.0.0.1");
+  ```
+  At the next convenient Zen restart, launch once with
+  `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 zen-browser --remote-debugging-port 6001 --remote-allow-origins '*'`
+  (system access is needed for JS evaluation). After that, port 6001 comes up
+  automatically and no flag is needed.
+- `scripts/start_spidy_zen.sh` launches Zen on demand with those flags if it is
+  closed. One BiDi session is reused per process; if a stale one blocks it, the
+  bridge restarts Zen once. If Zen is already open **without** port 6001, stop —
+  do not kill/restart it; tell the user the port was not enabled at launch and
+  ask when to restart. Never silently fall back to Chromium when the user asked
+  for Zen only.
 - Changing profile config or restarting Zen is consequential — mention it to
   the user when you do it. Verify with `zen_tabs` before claiming success.
 

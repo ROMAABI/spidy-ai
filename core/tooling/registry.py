@@ -75,10 +75,25 @@ class ToolRegistry:
         if problem:
             return ToolResult.failure(problem)
 
+        from core.screen.watcher import SCREEN_TOOLS, screen_watcher
+
+        task_id = str(context.extras.get("task_id") or "default")
+        screen_action = name.startswith(SCREEN_TOOLS)
+        if screen_action:
+            # Lazy, task-scoped: chat/file/git tasks never start the watcher.
+            screen_watcher.note_tool_call(name, task_id)
+
         try:
             result = spec.handler(context, arguments)
             if inspect.isawaitable(result):
                 result = await result
+            if screen_action and screen_watcher.active:
+                frame = await screen_watcher.wait_settle()
+                if frame is not None:
+                    if context.extras.get("vision", True):
+                        result.metadata["screen_frame"] = frame.data_uri()
+                    else:
+                        result.metadata["screen_ocr"] = await screen_watcher.ocr_latest()
         except FileNotFoundError as exc:
             return ToolResult.failure(str(exc))
         except ValueError as exc:

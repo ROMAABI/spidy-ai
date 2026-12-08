@@ -1,0 +1,27 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem"]
+    },
+    "github": {
+      "command": "node",
+      "args": [".spidy/mcp-github-bridge.mjs"]
+    },
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp", "--cdp-endpoint", "http://127.0.0.1:9222"]
+    },
+    "gh_grep": {
+      "command": "node",
+      "args": [".spidy/mcp-ghgrep-bridge.mjs"]
+    },
+    "mongodb": {
+      "command": "node",
+      "args": ["/home/spix/.local/share/mcp/mongodb/node_modules/mongodb-mcp-server/dist/esm/index.js"],
+      "env": {
+        "MDB_MCP_CONNECTION_STRING": "mongodb://localhost:27017"
+      }
+    }
+  }
+}

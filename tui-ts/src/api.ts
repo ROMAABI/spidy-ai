@@ -46,7 +46,15 @@ export interface ServerInfo {
   context_max: number
   max_steps?: number
   vision?: boolean
+  voice_input_enabled?: boolean
   attachments?: AttachmentCaps
+}
+
+export interface VoiceStatus {
+  enabled: boolean
+  listening: boolean
+  hotkey: string
+  last_transcript: string
 }
 
 export interface SessionMeta {
@@ -369,6 +377,12 @@ export class SpidyClient {
 
   setMode(mode: "chat" | "agent"): Promise<unknown> {
     return this.json("/api/mode", { method: "POST", body: JSON.stringify({ mode }) })
+  }
+
+  async voiceStatus(): Promise<VoiceStatus> {
+    const response = await fetch(`${this.base}/api/voice/status`)
+    if (!response.ok) throw new Error(`Voice status failed (${response.status})`)
+    return (await response.json()) as VoiceStatus
   }
 
   /** Synthesize spoken audio for a completed reply (Tamil Pallavi by default). */

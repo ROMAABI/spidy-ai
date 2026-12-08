@@ -100,6 +100,8 @@ export interface Metrics {
   provider: string
   temperature: number
   websearch: boolean
+  screen: string
+  voice: string
 }
 
 // Greetings never need a web-search decision; skipping it avoids a pointless
@@ -262,6 +264,8 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
   const [attachmentCaps, setAttachmentCaps] = createSignal<AttachmentCaps | null>(null)
   const [connected, setConnected] = createSignal<boolean | null>(null)
   const [permission, setPermission] = createSignal<AgentEvent | null>(null)
+  const [screenState, setScreenState] = createSignal<string>("off")
+  const [voiceListening, setVoiceListening] = createSignal(false)
   const [runId, setRunId] = createSignal<string | null>(null)
   const [messageQueue, setMessageQueue] = createSignal<QueuedMessage[]>([])
   const [live, setLive] = createSignal<{ tokens: number; elapsed: number; ttft: number; genMs?: number }>({
@@ -269,6 +273,14 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     elapsed: 0,
     ttft: 0,
   })
+
+  setInterval(() => {
+    if (info()?.voice_input_enabled !== true) {
+      setVoiceListening(false)
+      return
+    }
+    void client.voiceStatus().then((state) => setVoiceListening(state.listening)).catch(() => setVoiceListening(false))
+  }, 800)
 
   let controller: AbortController | null = null
   let streamingFlag = false
@@ -1043,6 +1055,11 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
                 currentRun = event.run_id ?? ""
                 setRunId(currentRun)
                 break
+              case "screen_state": {
+                const content = event.content as { active?: boolean; recording?: boolean } | undefined
+                setScreenState(content?.recording ? "rec" : content?.active ? "live" : "off")
+                break
+              }
               case "text_replace": {
                 // The model emitted tool-call markup as text; the server
                 // recovered the call and now sends the prose-only version.
@@ -1423,6 +1440,8 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
         provider,
         temperature,
         websearch: websearch(),
+        screen: screenState(),
+        voice: voiceListening() ? "listen" : "",
       }
     }
 
@@ -1439,6 +1458,8 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
         provider,
         temperature,
         websearch: websearch(),
+        screen: screenState(),
+        voice: voiceListening() ? "listen" : "",
       }
     }
     const elapsed = lastAssistant.elapsed ?? 0
@@ -1454,6 +1475,8 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
       provider,
       temperature,
       websearch: websearch(),
+      screen: screenState(),
+      voice: voiceListening() ? "listen" : "",
       tts: tts(),
     }
   })

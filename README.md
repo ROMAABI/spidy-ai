@@ -66,8 +66,11 @@ Switch anytime: `/theme cyberpunk`
 - **🤖 Agent mode** — multi-turn ReAct loop, auto intent-detect (`create a script`, `run pytest`…) or `/mode agent`
   - Tools: `read_file` · `write_file` · `edit_file` · `list_dir` (50 entries, non-recursive) · `grep_search` · `run_command` · `web_search` · `webfetch`
   - Browser: `browser_tabs` · `browser_navigate` · `browser_snapshot` · `browser_click` · `browser_type` · `browser_press_key` · `browser_find` · `browser_evaluate` · `browser_screenshot` (Playwright MCP bridge)
-  - Your Firefox/Zen tabs: `zen_tabs` (Firefox DevTools Protocol on port 6000; enable via `devtools.chrome.enabled` + Browser Toolbox)
-  - Desktop: `gui_key` · `gui_type` · `gui_mouse` · `gui_click` · `gui_screenshot` · `window_list` · `window_focus` · `window_close` · `process_list` · `process_signal` · `system_info`
+  - Your Firefox/Zen: `zen_open` · `zen_tabs` · `zen_navigate` · `zen_eval` · `zen_play` · `zen_screenshot` (WebDriver BiDi on port 6001; Zen-first, Chromium fallback). **Zen must start with BiDi enabled** — see [Zen BiDi setup](#zen-bidi-setup) below; a flag passed to an already-running Zen is ignored.
+  - Desktop: `gui_key` · `gui_type` · `gui_mouse` · `gui_click` · `gui_screenshot` · `window_list` · `window_focus` · `window_close` · `window_manage` · `clipboard_read` · `clipboard_write` · `ocr` · `process_list` · `process_signal` · `system_info`
+  - Live screen: `get_screen_state` (memory-only keyframes or OCR fallback) · `screen_record` (temporary recordings, auto-deleted unless `keep=true`)
+  - Audio: `audio` (volume/mute/streams with confirmation guards) · `notify` (rate-limited desktop notifications)
+  - Tool count: 52 registered tools (verify with `python -c "from core.tooling import build_default_registry; print(len(build_default_registry().names()))"`).
   - Sandboxed to `workspace_dir` (default `~` — your home), path-escape blocked; credential dirs (`.ssh`, `.secrets`, …) are denied
 - **🖼 Attachments** — images/videos/PDF/text/code via `/attach`, `Ctrl+O` picker, drag-style paste, or `Ctrl+V` clipboard image/text; multimodal handled by the NVIDIA NIM VLM when available
 - **🔍 Web Search RAG** — query rewrite from chat history, intent routing, entity relevance gate, local SearXNG → public fallback → DuckDuckGo, retailer pages for availability, Jina Reader / direct fetch deep-read → grounded answer with sources
@@ -443,7 +446,63 @@ enabled = true
 workspace_dir = "~"
 max_steps = 0          # 0 = no tool-step cap; loop guards still stop runaway calls
 confirm_commands = false
+
+[window_manage]
+blocklist = ["zen", "zen-browser"]  # refused unless override=true with explicit approval
+
+[mcp]
+enabled = true
+config = ".spidy/mcp.json"
+
+[screen_watcher]
+enabled = true           # task-scoped live frames, memory only
+vision = true            # false => OCR text fallback
+fps = 2
+seconds = 10
+max_width = 1280
+task_timeout = 600
+blocklist = ["keepassxc", "bitwarden", "1password", "password", "sign in", "login", "bank", "zoom", "meet.google.com", "microsoft teams"]
+
+[screen_record]
+enabled = true
+
+[audio]
+max_volume = 100
+
+[notify]
+max_per_minute = 5
+
+[voice_input]
+enabled = false          # push-to-talk; mic opens only while hotkey is held
+hotkey = "ALT+SHIFT+V"
+max_seconds = 15
 ```
+
+### Zen BiDi setup
+
+Zen control needs Firefox's WebDriver BiDi server on port 6001. The flag only
+works when Zen **starts** — passing it to an already-running Zen is ignored, so
+the Zen tools will fail with `ECONNREFUSED 127.0.0.1:6001` until Zen is relaunched.
+Add this to `~/.config/zen/5ip0wwl8.Default Profile/user.js` so every launch
+starts the remote agent automatically:
+
+```js
+user_pref("remote.enabled", true);
+user_pref("remote.active-protocols", 3);
+user_pref("remote.port", 6001);
+user_pref("remote.allow.origins", "*");
+user_pref("remote.allow.hosts", "127.0.0.1");
+```
+
+At the next convenient Zen restart, launch once with:
+
+```bash
+MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 zen-browser --remote-debugging-port 6001 --remote-allow-origins '*'
+```
+
+After that, port 6001 comes up on every launch and `play <thing> in Zen` runs in
+Zen without waking Chromium. Spidy never kills or force-restarts Zen — it asks
+you first if the port is missing.
 
 | Env var | Overrides |
 |---|---|

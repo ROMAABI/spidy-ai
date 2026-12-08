@@ -163,6 +163,10 @@ class AgentOrchestrator:
             self.max_steps = max(0, int(configured))
         except (TypeError, ValueError):
             self.max_steps = 0
+        self.screen_watcher = None
+        self.task_id = ""
+        self.vision = True
+        self._last_frame_captured = 0.0
         self.parallel_tools = max(
             1,
             int(
@@ -409,6 +413,45 @@ class AgentOrchestrator:
 
     # ── Main loop ───────────────────────────────────────────────────────
 
+    async def _attach_live_screen(self, conversation: list[dict[str, Any]]) -> None:
+        """Add fresh keyframes before a model step when vision is available."""
+        watcher = getattr(self, "screen_watcher", None)
+        if watcher is None or not watcher.active or not getattr(self, "vision", True):
+            return
+        frames = await watcher.latest(2)
+        fresh = [frame for frame in frames if frame.captured > self._last_frame_captured]
+        if not fresh:
+            return
+        self._last_frame_captured = fresh[0].captured
+        parts: list[dict[str, Any]] = [{"type": "text", "text": "[live screen keyframe]"}]
+        parts.extend(
+            {"type": "image_url", "image_url": {"url": frame.data_uri()}}
+            for frame in fresh
+        )
+        conversation.append({"role": "user", "content": parts})
+
+    def _attach_tool_frame(
+        self, conversation: list[dict[str, Any]], messages: list[dict[str, Any]]
+    ) -> None:
+        """Forward the post-action frame/OCR attached by the tool registry."""
+        for message in messages:
+            image = (message.get("metadata") or {}).get("screen_frame")
+            if image:
+                conversation.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "[screen after action]"},
+                            {"type": "image_url", "image_url": {"url": image}},
+                        ],
+                    }
+                )
+            text = (message.get("metadata") or {}).get("screen_ocr")
+            if text:
+                conversation.append(
+                    {"role": "user", "content": f"[screen after action — OCR]\n{text[:2000]}"}
+                )
+
     async def run(
         self,
         messages: list[dict[str, Any]],
@@ -465,6 +508,7 @@ class AgentOrchestrator:
         while has_budget(step):
             step += 1
             yield AgentEvent("step_start", {"step": step, "max_steps": self.max_steps})
+            await self._attach_live_screen(conversation)
 
             # Compact before the call when the window is getting full.
             if self.compactor is not None:
@@ -750,6 +794,7 @@ class AgentOrchestrator:
                     "content": context_output,
                 }
                 conversation.append(tool_message)
+                self._attach_tool_frame(conversation, [{"metadata": result.metadata}])
                 self._persist_message(
                     "tool",
                     context_output,
@@ -1119,6 +1164,11 @@ class AgentOrchestrator:
                 session_id=self.session_id,
                 settings=self.settings,
                 permission=self.permission,
+                extras={
+                    "task_id": self.task_id or self.session_id or "default",
+                    "vision": self.vision,
+                    "screen_watcher": getattr(self, "screen_watcher", None),
+                },
             )
             started = time.monotonic()
             try:

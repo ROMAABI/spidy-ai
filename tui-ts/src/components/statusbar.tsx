@@ -17,6 +17,8 @@ export function StatusBar(props: {
     const parts = [`ctx ${formatNumber(m.contextUsed)}/${formatNumber(m.contextMax)}`]
     if (m.tokPerSec > 0) parts.push(`${m.tokPerSec.toFixed(1)} tok/s`)
     parts.push(`web ${m.websearch ? "on" : "off"}`)
+    if (m.screen && m.screen !== "off") parts.push(`screen ${m.screen}`)
+    if (m.voice) parts.push(`voice ${m.voice}`)
     return parts.join(" · ")
   }
 
