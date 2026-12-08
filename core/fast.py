@@ -29,6 +29,8 @@ APP_COMMANDS = {
     "settings": "gnome-control-center",
 }
 
+ZEN_START_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "start_spidy_zen.sh"
+
 PROCESS_NAMES = {
     "firefox": "firefox",
     "zen": "zen-bin",
@@ -72,10 +74,17 @@ _STAT_RE = re.compile(
 _SHOT_RE = re.compile(r"^(take |capture )?screenshot$", re.I)
 _LOCK_RE = re.compile(r"^lock( screen)?$", re.I)
 
-# A request that names another platform is handled by the agent with browser
-# tools (it owns the logged-in session); the fast path must never silently
-# redirect it to YouTube.
-_OTHER_PLATFORMS = ("instagram", "tiktok", "facebook", "reels", "twitter", "x.com")
+# A request that names another platform or browser is handled by the agent,
+# which can check the right session; the fast path must never silently redirect
+# it to YouTube/Chromium. Word boundaries avoid matching "dozen" or "zenith".
+_OTHER_PLATFORMS = (
+    "instagram", "insta", "tiktok", "facebook", "reels", "twitter", "x.com",
+    "zen", "firefox", "chrome", "chromium", "browser",
+)
+_OTHER_PLATFORM_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(name) for name in _OTHER_PLATFORMS) + r")\b",
+    re.I,
+)
 # Words that carry no search intent: "play another video" is not a song title.
 _VAGUE_WORDS = frozenset(
     {
@@ -126,8 +135,7 @@ def _means_current_item(query: str) -> bool:
 
 
 def _names_other_platform(text: str) -> bool:
-    lowered = (text or "").lower()
-    return any(name in lowered for name in _OTHER_PLATFORMS)
+    return bool(_OTHER_PLATFORM_RE.search(text or ""))
 
 
 @dataclass
@@ -218,6 +226,17 @@ def match_fast_command(text: str) -> FastCommand | None:
     match = _OPEN_RE.match(raw)
     if match:
         target = match.group(1).strip().lower()
+        if target in ("zen", "zen browser"):
+            # Explicit "open Zen" requests get the on-demand debug session:
+            # the script attaches to an existing ws:6000 server or starts one,
+            # with no systemd unit and no auto-restart.
+            return FastCommand(
+                shell=str(ZEN_START_SCRIPT),
+                label=f"Opening {target}",
+                capture=True,
+                wait=True,
+                timeout=45,
+            )
         cmd = APP_COMMANDS.get(target)
         if cmd:
             return FastCommand(shell=f"setsid {cmd} >/dev/null 2>&1 &", label=f"Opening {target}", wait=False)

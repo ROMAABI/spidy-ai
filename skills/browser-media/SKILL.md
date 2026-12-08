@@ -31,14 +31,25 @@ never claim you clicked or played something in one when you used the other.
   a page title, or deciding which URL to open next in Chromium.
 - To act on a Zen URL, open the same URL in Chromium (separate profile — the
   login may not carry over) or ask the user to click it in Zen.
-- Setup requires user approval because it changes browser config and restarts
-  Zen: prefs in `~/.config/zen/<profile>/user.js`
-  (`devtools.chrome.enabled`, `devtools.debugger.remote-enabled`,
-  `devtools.debugger.remote-port = 6000`, `devtools.debugger.prompt-connection =
-  false`, `devtools.debugger.force-local = true`), then relaunch with
-  `~/zen-debug.sh` (`--start-debugger-server 6000`). Verify with `zen_tabs`
-  before claiming it works; if the handshake fails, say the debug server is
-  unreachable and continue in Chromium.
+- On demand only: when the user explicitly asks to open Zen or to run a browser
+  task that needs it, call `zen_open` (or handle "open zen" via the fast path).
+  It runs `scripts/start_spidy_zen.sh`: if a Zen debug server is already
+  listening on `ws://127.0.0.1:6000/`, it attaches to that session and opens no
+  duplicate window; otherwise it starts a debug instance from the user's active
+  Zen profile with workspace `{9ee7dd83-4d93-424f-a917-ad0608bac7b3}`:
+  `~/.config/zen/5ip0wwl8.Default Profile/chrome_debugger_profile` (override
+  with `SPIDY_ZEN_PROFILE`). Do not use an isolated blank profile — the tabs
+  must come from the active workspace. That profile has a `user.js` with
+  `devtools.debugger.prompt-connection=false` so connections are allowed
+  without a permission dialog; if a prompt still appears, fix the pref instead
+  of clicking through it. There is no systemd unit, no autostart and no restart
+  loop — once Zen is closed it stays closed until the next explicit request.
+- The WebSocket endpoint is the ROOT path `/`. Legacy `/devtools/browser*`
+  paths get HTTP 400 from current Zen; do not report them as working.
+- `zen_tabs` never starts Zen and never repairs the bridge. After `zen_open`,
+  verify with `zen_tabs` before claiming tab access. If it fails (including a
+  rejected/closed handshake), say the Zen debug bridge is unavailable and
+  continue in Chromium — never invent tab titles or URLs.
 
 ## Choosing the browser
 
@@ -46,11 +57,15 @@ never claim you clicked or played something in one when you used the other.
 |---|---|
 | `play <song>`, `play <video>`, `fullwidth` | Chromium via Playwright MCP |
 | `open <url>`, click/type/screenshot | Chromium via Playwright MCP |
-| `what's open in Zen`, `my Zen tabs` | `zen_tabs` |
+| `open Zen` (explicit), browser task needing Zen | `zen_open`, then verify with `zen_tabs` |
+| `what's open in Zen`, `my Zen tabs` | `zen_tabs` (attach only; no auto-launch) |
 | `<thing> in Instagram / Zen` | `zen_tabs` first to find the tab; then act in Chromium at that URL or ask the user to click in Zen |
 
 "Play another one", "play it", "same one" are contextual — use the conversation
 and the last observed browser state; do not start a new, differently-worded task.
+If the user **names a browser** ("in Zen", "in Firefox", "in Chrome"), respect it.
+Never silently switch to Chromium and say "playing in Chromium" — either act in
+the named browser, or state plainly what you can and cannot do there.
 
 ## Media audio / muted reels
 
