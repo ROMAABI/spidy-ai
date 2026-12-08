@@ -26,7 +26,12 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 from core.tooling.browser import browser_call  # noqa: E402
-from spidy_chromium_play import resolve_url, result_value, wait_for_media  # noqa: E402
+from spidy_chromium_play import (  # noqa: E402
+    resolve_playback_url,
+    result_value,
+    select_newest_tab,
+    wait_for_media,
+)
 
 STATE = """() => {
   const v = document.querySelector('video');
@@ -110,16 +115,14 @@ async def main() -> int:
         return 1
 
     playback = "current"
+    how = "current tab"
     if not only:
-        url = resolve_url(target)
-        tabs = await browser_call("browser_tabs", {"action": "list"})
-        if "0:" not in tabs:
-            await browser_call("browser_tabs", {"action": "new", "url": url})
-        else:
-            await browser_call("browser_navigate", {"url": url})
+        url, how = await resolve_playback_url(target)
+        await browser_call("browser_tabs", {"action": "new", "url": url})
+        await select_newest_tab()
         playback = await wait_for_media()
         if playback != "playing":
-            print(f"Playback not verified: {playback}", file=sys.stderr)
+            print(f"playback did not start ({playback}) for {url}", file=sys.stderr)
             return 1
 
     focused, detail = focus_chromium()
@@ -140,6 +143,7 @@ async def main() -> int:
         json.dumps(
             {
                 "playback": playback,
+                "resolved": how,
                 "mode": "fullscreen" if fullscreen else "fullwidth",
                 "window": window,
                 "media": media,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -79,6 +80,19 @@ class FastCommand:
     capture: bool = False
     wait: bool = True
     args: list[str] = field(default_factory=list)
+    timeout: float = 20
+
+
+def _browser_command(script_name: str, arguments: str, label: str) -> FastCommand:
+    """Run a media script to completion so the reply reports real playback."""
+    script = Path(__file__).resolve().parent.parent / "scripts" / script_name
+    return FastCommand(
+        shell=f"{sys.executable!r} {str(script)!r} {arguments}".strip(),
+        label=label,
+        capture=True,
+        wait=True,
+        timeout=150,
+    )
 
 
 def match_fast_command(text: str) -> FastCommand | None:
@@ -89,35 +103,30 @@ def match_fast_command(text: str) -> FastCommand | None:
     fullwidth = _FULLWIDTH_PLAY_RE.match(raw)
     if fullwidth:
         query = fullwidth.group(1).strip()
-        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_fullwidth.py"
         is_fullscreen = bool(re.search(r"full[\s-]*screen", raw, re.I))
-        flag = " --fullscreen" if is_fullscreen else ""
+        flag = "--fullscreen" if is_fullscreen else ""
         label = "Playing fullscreen" if is_fullscreen else "Playing fullwidth"
-        return FastCommand(
-            shell=f"setsid {str(script)!r}{flag} {shlex.quote(query + ' on youtube')} >/dev/null 2>&1 &",
-            label=f"{label}: {query}",
-            wait=False,
+        return _browser_command(
+            "spidy_chromium_fullwidth.py",
+            f"{flag} {shlex.quote(query + ' on youtube')}".strip(),
+            f"{label}: {query}",
         )
 
     if _FULLWIDTH_ONLY_RE.match(raw):
-        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_fullwidth.py"
         is_fullscreen = bool(re.search(r"full[\s-]*screen", raw, re.I))
-        flag = " --fullscreen" if is_fullscreen else " --only"
+        flag = "--fullscreen" if is_fullscreen else "--only"
         label = "Fullscreen" if is_fullscreen else "Fullwidth"
-        return FastCommand(
-            shell=f"setsid {str(script)!r}{flag} >/dev/null 2>&1 &",
-            label=f"{label} (current video)",
-            wait=False,
+        return _browser_command(
+            "spidy_chromium_fullwidth.py", flag, f"{label} (current video)"
         )
 
     yt = _YOUTUBE_RE.match(raw)
     if yt:
         query = yt.group(1).strip()
-        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_play.py"
-        return FastCommand(
-            shell=f"setsid {str(script)!r} {shlex.quote(query + ' on youtube')} >/dev/null 2>&1 &",
-            label=f"Playing in Chromium: {query}",
-            wait=False,
+        return _browser_command(
+            "spidy_chromium_play.py",
+            shlex.quote(query + " on youtube"),
+            f"Playing in Chromium: {query}",
         )
 
     media = re.match(
@@ -126,12 +135,9 @@ def match_fast_command(text: str) -> FastCommand | None:
         re.I,
     )
     if media:
-        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_play.py"
         query = f"{media.group(1)} on {media.group(2)}"
-        return FastCommand(
-            shell=f"setsid {str(script)!r} {shlex.quote(query)} >/dev/null 2>&1 &",
-            label=f"Playing in Chromium: {query}",
-            wait=False,
+        return _browser_command(
+            "spidy_chromium_play.py", shlex.quote(query), f"Playing in Chromium: {query}"
         )
 
     url = _URL_RE.search(raw)
@@ -205,11 +211,10 @@ def match_fast_command(text: str) -> FastCommand | None:
     match = _PLAY_SONG_RE.match(raw)
     if match:
         query = match.group(1).strip()
-        script = Path(__file__).resolve().parent.parent / "scripts" / "spidy_chromium_play.py"
-        return FastCommand(
-            shell=f"setsid {str(script)!r} {shlex.quote(query + ' on youtube')} >/dev/null 2>&1 &",
-            label=f"Playing in Chromium: {query}",
-            wait=False,
+        return _browser_command(
+            "spidy_chromium_play.py",
+            shlex.quote(query + " on youtube"),
+            f"Playing in Chromium: {query}",
         )
 
     match = _STAT_RE.match(raw)
@@ -242,12 +247,21 @@ async def run_fast_command(command: FastCommand) -> str:
     proc = await asyncio.create_subprocess_shell(
         command.shell,
         stdout=asyncio.subprocess.PIPE if command.capture else asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE if command.capture else asyncio.subprocess.DEVNULL,
     )
     if not command.wait:
         return f"{command.label} (started)"
-    out, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=command.timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.communicate()
+        return f"{command.label} timed out after {command.timeout:g}s"
     detail = out.decode("utf-8", errors="replace").strip() if command.capture else ""
+    errors = err.decode("utf-8", errors="replace").strip() if command.capture else ""
+    if proc.returncode:
+        reason = errors or detail or f"exit code {proc.returncode}"
+        return f"{command.label} failed: {reason[:300]}"
     return f"{command.label}{': ' + detail if detail else ''}"
 
 

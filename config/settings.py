@@ -73,6 +73,7 @@ class Settings:
     tts_voice: str = "ta-IN-PallaviNeural"
     tts_rate: str = "+30%"
     tts_volume: str = "+100%"
+    tts_boost: float = 2.5  # software gain applied to the rendered speech
     tts_executable: str = str(Path.home() / ".venv" / "tts" / "bin" / "edge-tts")
 
     @classmethod
@@ -135,6 +136,10 @@ class Settings:
         settings.tts_voice = str(tts.get("voice", settings.tts_voice))
         settings.tts_rate = str(tts.get("rate", settings.tts_rate))
         settings.tts_volume = str(tts.get("volume", settings.tts_volume))
+        try:
+            settings.tts_boost = float(tts.get("boost", settings.tts_boost))
+        except (TypeError, ValueError):
+            pass
         settings.tts_executable = str(tts.get("executable", settings.tts_executable))
         env_tts = os.getenv("SPIDY_TTS")
         if env_tts is not None:
@@ -142,6 +147,12 @@ class Settings:
         settings.tts_voice = os.getenv("SPIDY_TTS_VOICE", settings.tts_voice)
         settings.tts_rate = os.getenv("SPIDY_TTS_RATE", settings.tts_rate)
         settings.tts_volume = os.getenv("SPIDY_TTS_VOLUME", settings.tts_volume)
+        env_boost = os.getenv("SPIDY_TTS_BOOST")
+        if env_boost:
+            try:
+                settings.tts_boost = float(env_boost)
+            except ValueError:
+                pass
         settings.tts_executable = os.getenv("SPIDY_TTS_BIN", settings.tts_executable)
 
         env_base = os.getenv("SPIDY_BASE_URL")
@@ -362,6 +373,7 @@ class Settings:
                 "voice": self.tts_voice,
                 "rate": self.tts_rate,
                 "volume": self.tts_volume,
+                "boost": self.tts_boost,
                 "executable": self.tts_executable,
             },
         }

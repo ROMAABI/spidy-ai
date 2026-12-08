@@ -23,4 +23,5 @@ enabled = true
 voice = "ta-IN-PallaviNeural"
 rate = "+30%"
 volume = "+100%"
+boost = 2.5
 executable = "/home/spix/.venv/tts/bin/edge-tts"

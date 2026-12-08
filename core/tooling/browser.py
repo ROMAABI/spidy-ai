@@ -13,6 +13,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,17 @@ class PlaywrightBridge:
             pass
         script = Path(__file__).resolve().parent.parent.parent / "scripts" / "start_spidy_chromium.sh"
         subprocess.run([str(script)], timeout=30, check=False)
+        for _ in range(10):
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=1):
+                    return
+            except Exception:
+                time.sleep(0.5)
+        raise RuntimeError(
+            "Chromium CDP did not come up on 127.0.0.1:9222. If Chromium is already "
+            "open with this profile, close it completely (it cannot attach to a "
+            "running browser) and run the command again."
+        )
 
     async def _start(self) -> None:
         self._ensure_cdp()

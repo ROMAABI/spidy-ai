@@ -42,6 +42,15 @@ def test_media_command_uses_chromium_bridge() -> None:
     assert match_fast_command("play ottam song") is not None
 
 
+def test_media_commands_wait_for_verified_result() -> None:
+    command = match_fast_command("play ottam song in youtube")
+    assert command is not None
+    assert command.wait is True
+    assert command.capture is True
+    assert command.timeout >= 60
+    assert "setsid" not in command.shell
+
+
 def test_fullwidth_command_uses_fullwidth_script() -> None:
     command = match_fast_command("play dracula fullwidth")
     assert command is not None
@@ -70,6 +79,35 @@ def test_chromium_scripts_unwrap_mcp_result_envelope() -> None:
     assert result_value("plain") == "plain"
 
 
+def test_media_resolution_caches_and_cleans_queries(tmp_path, monkeypatch) -> None:
+    from scripts import spidy_chromium_play as play
+
+    monkeypatch.setattr(play, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        play, "yt_dlp_lookup", lambda query: "https://youtu.be/" + query.replace(" ", "-")
+    )
+
+    url = play.resolve_url("ottam song on youtube")
+    assert url == "https://youtu.be/ottam-song"
+    assert (tmp_path / "media-urls.json").exists()
+
+    # Second lookup must come from the cache, not from yt-dlp again.
+    monkeypatch.setattr(play, "yt_dlp_lookup", lambda query: None)
+    assert play.resolve_url("ottam song on youtube") == url
+
+
+def test_media_resolution_never_blocks_on_a_slow_yt_dlp(monkeypatch) -> None:
+    from scripts import spidy_chromium_play as play
+
+    def slow(query: str) -> None:
+        raise play.subprocess.TimeoutExpired(cmd="yt-dlp", timeout=25)
+
+    monkeypatch.setattr(play, "yt_dlp_lookup", slow)
+    assert play.resolve_url("ottam song on youtube").startswith(
+        "https://www.youtube.com/results?search_query="
+    )
+
+
 def test_normal_task_falls_through_to_agent() -> None:
     assert match_fast_command("refactor the parser and add tests") is None
     assert match_fast_command("tell me about me") is None
@@ -81,3 +119,20 @@ async def test_fast_command_runs_and_captures_output() -> None:
         FastCommand(shell="printf ok", label="Checked", capture=True)
     )
     assert result == "Checked: ok"
+
+
+@pytest.mark.asyncio
+async def test_fast_command_reports_failure_instead_of_claiming_success() -> None:
+    result = await run_fast_command(
+        FastCommand(shell="echo 'playback did not start' >&2; exit 1", label="Playing", capture=True)
+    )
+    assert result.startswith("Playing failed:")
+    assert "playback did not start" in result
+
+
+@pytest.mark.asyncio
+async def test_fast_command_reports_timeout() -> None:
+    result = await run_fast_command(
+        FastCommand(shell="sleep 5", label="Playing", capture=True, timeout=0.5)
+    )
+    assert "timed out" in result

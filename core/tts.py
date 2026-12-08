@@ -17,6 +17,7 @@ from utils.paths import state_dir
 DEFAULT_VOICE = "ta-IN-PallaviNeural"
 DEFAULT_RATE = "+30%"  # slightly faster than the calm default
 DEFAULT_VOLUME = "+100%"  # maximum synthetic voice gain
+DEFAULT_BOOST = 2.5  # software gain (~+8 dB) on top of edge-tts
 DEFAULT_EXECUTABLE = str(Path.home() / ".venv" / "tts" / "bin" / "edge-tts")
 MAX_CHARS = 1800
 
@@ -31,9 +32,46 @@ def clean_text(text: str) -> str:
     return cleaned[:MAX_CHARS]
 
 
-def cache_path(text: str, voice: str, rate: str = DEFAULT_RATE, volume: str = DEFAULT_VOLUME) -> Path:
-    digest = hashlib.sha256(f"{voice}\0{rate}\0{volume}\0{text}".encode()).hexdigest()[:20]
+def cache_path(
+    text: str,
+    voice: str,
+    rate: str = DEFAULT_RATE,
+    volume: str = DEFAULT_VOLUME,
+    boost: float = DEFAULT_BOOST,
+) -> Path:
+    digest = hashlib.sha256(
+        f"{voice}\0{rate}\0{volume}\0{boost}\0{text}".encode()
+    ).hexdigest()[:20]
     return state_dir() / "tts" / f"{digest}.mp3"
+
+
+def boost_audio(data: bytes, factor: float = DEFAULT_BOOST) -> bytes:
+    """Apply software gain with a limiter so speech is clearly louder.
+
+    edge-tts tops out at +100% and still sounds quiet next to music, so the
+    gain is applied to the rendered file with ffmpeg. The limiter keeps peaks
+    from clipping when the factor is high.
+    """
+    if factor <= 1.0 or not data:
+        return data
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error",
+                "-i", "pipe:0",
+                "-filter:a", f"volume={factor},alimiter=limit=0.85",
+                "-f", "mp3", "pipe:1",
+            ],
+            input=data,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return data
+    if result.returncode == 0 and result.stdout:
+        return result.stdout
+    return data
 
 
 def synthesize(
@@ -42,6 +80,7 @@ def synthesize(
     voice: str = DEFAULT_VOICE,
     rate: str = DEFAULT_RATE,
     volume: str = DEFAULT_VOLUME,
+    boost: float = DEFAULT_BOOST,
     executable: str | None = None,
 ) -> bytes:
     """Return MP3 bytes for the spoken text, using a disk cache."""
@@ -56,7 +95,12 @@ def synthesize(
             "python -m venv ~/.venv/tts && ~/.venv/tts/bin/pip install edge-tts"
         )
 
-    target = cache_path(spoken, voice, rate, volume)
+    try:
+        boost = float(boost)
+    except (TypeError, ValueError):
+        boost = DEFAULT_BOOST
+
+    target = cache_path(spoken, voice, rate, volume, boost)
     if target.exists() and target.stat().st_size:
         return target.read_bytes()
 
@@ -83,6 +127,7 @@ def synthesize(
         )
     data = temp.read_bytes()
     temp.unlink(missing_ok=True)
+    data = boost_audio(data, boost)
     target.write_bytes(data)
     return data
 
@@ -92,6 +137,8 @@ __all__ = [
     "DEFAULT_VOICE",
     "DEFAULT_RATE",
     "DEFAULT_VOLUME",
+    "DEFAULT_BOOST",
+    "boost_audio",
     "cache_path",
     "clean_text",
     "synthesize",

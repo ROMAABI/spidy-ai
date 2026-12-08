@@ -396,6 +396,7 @@ class _Handler(BaseHTTPRequestHandler):
                 voice=voice,
                 rate=settings.tts_rate,
                 volume=settings.tts_volume,
+                boost=getattr(settings, "tts_boost", 2.5),
                 executable=settings.tts_executable,
             )
         except Exception as exc:  # noqa: BLE001
@@ -713,6 +714,7 @@ class _Handler(BaseHTTPRequestHandler):
             "tts_voice": getattr(settings, "tts_voice", "ta-IN-PallaviNeural"),
             "tts_rate": getattr(settings, "tts_rate", "+30%"),
             "tts_volume": getattr(settings, "tts_volume", "+100%"),
+            "tts_boost": getattr(settings, "tts_boost", 2.5),
             "context_max": self.spidy.context_limit,
             "max_steps": getattr(settings, "agent_max_steps", 10),
             "dist": self.spidy.dist.is_dir(),
