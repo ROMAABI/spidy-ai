@@ -16,7 +16,10 @@ def test_skill_discovery_and_tool(tmp_path: Path) -> None:
     assert "pdf-processing" in manager.skills
     skill = manager.get("pdf-processing")
     assert skill is not None and "pdftotext" in skill.content
-    assert "pdf-processing" in manager.summary()
+    summary = manager.summary()
+    assert "pdf-processing" in summary
+    assert "\n" not in summary
+    assert "Work with PDF files" not in summary
 
     specs = {spec.name: spec for spec in manager.tool_specs()}
     from core.tooling.types import ToolContext

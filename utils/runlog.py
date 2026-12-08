@@ -11,6 +11,7 @@ Each record is also printed to stdout so it shows up in the server log.
 from __future__ import annotations
 
 import json
+import os
 import time
 
 from utils.paths import data_dir
@@ -19,6 +20,16 @@ _PATH = data_dir() / "turns.jsonl"
 # Long tool outputs are logged in full up to this cap; the length and digest
 # recorded alongside let the UI verify it rendered exactly what the model saw.
 MAX_LOG_OUTPUT = 20_000
+
+
+def timing_enabled() -> bool:
+    """Return True when temporary per-stage timing logs are enabled via SPIDY_TIMING."""
+    return (os.environ.get("SPIDY_TIMING") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
 
 
 def log(event: dict) -> None:

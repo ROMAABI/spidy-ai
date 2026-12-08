@@ -61,3 +61,10 @@ def test_agent_prompt_includes_omnidev_and_ownership(tmp_path: Path) -> None:
     assert "AI models" in prompt
     assert "{WORKSPACE}" not in prompt
     assert "{TOOL_CATALOG}" not in prompt
+
+
+def test_build_prompt_omits_tool_catalog_when_empty(tmp_path: Path) -> None:
+    prompt = build_agent_system_prompt(str(tmp_path), "", "")
+    assert "## Available Tools" not in prompt
+    assert "<tool_call>" not in prompt
+    assert "{TOOL_CATALOG}" not in prompt

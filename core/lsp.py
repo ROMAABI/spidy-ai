@@ -500,6 +500,7 @@ def lsp_tools(manager: LSPManager) -> list[ToolSpec]:
             parameters=object_schema({"path": string_prop("Workspace-relative file path")}, ["path"]),
             handler=diagnostics,
             permission="read",
+            group="lsp",
         ),
         ToolSpec(
             name="lsp_hover",
@@ -514,6 +515,7 @@ def lsp_tools(manager: LSPManager) -> list[ToolSpec]:
             ),
             handler=hover,
             permission="read",
+            group="lsp",
         ),
         ToolSpec(
             name="lsp_definition",
@@ -528,6 +530,7 @@ def lsp_tools(manager: LSPManager) -> list[ToolSpec]:
             ),
             handler=definition,
             permission="read",
+            group="lsp",
         ),
         ToolSpec(
             name="lsp_references",
@@ -542,6 +545,7 @@ def lsp_tools(manager: LSPManager) -> list[ToolSpec]:
             ),
             handler=references,
             permission="read",
+            group="lsp",
         ),
         ToolSpec(
             name="lsp_symbols",
@@ -549,5 +553,6 @@ def lsp_tools(manager: LSPManager) -> list[ToolSpec]:
             parameters=object_schema({"path": string_prop("Workspace-relative file path")}, ["path"]),
             handler=symbols,
             permission="read",
+            group="lsp",
         ),
     ]

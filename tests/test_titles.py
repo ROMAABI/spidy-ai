@@ -87,3 +87,60 @@ def test_title_manager_generates_in_background(monkeypatch: pytest.MonkeyPatch, 
         assert store.get_session(sid).title == "Check Linux Distro"
     finally:
         manager.stop()
+
+
+def test_title_prompt_truncates_and_timeout_falls_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    prompt = titles._title_prompt("u" * 1000, "a" * 1000)
+    assert "u" * 400 in prompt and "u" * 401 not in prompt
+    assert "a" * 160 in prompt and "a" * 161 not in prompt
+
+    store = SessionStore(tmp_path / "s.sqlite3")
+    sid = store.create_session()
+    store.add_message(sid, "user", "Explain HTTP/2 vs HTTP/1.1 multiplexing")
+    store.add_message(sid, "assistant", "HTTP/2 multiplexes streams.")
+
+    async def slow_generate(*args: object, **kwargs: object) -> str:
+        await asyncio.sleep(5)
+        return "Should Timeout"
+
+    monkeypatch.setattr(titles, "generate_title", slow_generate)
+    monkeypatch.setattr(titles, "_TITLE_TIMEOUT", 0.05)
+    manager = titles.TitleManager(store, Settings(), lambda: False)
+    try:
+        manager.submit(sid, "Explain HTTP/2 vs HTTP/1.1 multiplexing", "HTTP/2 multiplexes", delay=0)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and store.get_session(sid).title == "New chat":
+            time.sleep(0.05)
+        assert store.get_session(sid).title == "Explain HTTP/2 vs HTTP/1.1 multiplexing"[:40]
+        assert not manager.busy()
+    finally:
+        manager.stop()
+
+
+def test_title_manager_uses_fast_model_when_configured(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store = SessionStore(tmp_path / "s.sqlite3")
+    sid = store.create_session()
+    store.add_message(sid, "user", "hi")
+    store.add_message(sid, "assistant", "hello")
+    seen_models: list[str] = []
+
+    async def fake_generate(client: object, *args: object, **kwargs: object) -> str:
+        seen_models.append(client.settings.model)  # type: ignore[attr-defined]
+        return "Quick Hello"
+
+    monkeypatch.setattr(titles, "generate_title", fake_generate)
+    settings = Settings(model="big-550b", fast_model="small-fast")
+    manager = titles.TitleManager(store, settings, lambda: False)
+    try:
+        manager.submit(sid, "hi", "hello", delay=0)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and store.get_session(sid).title == "New chat":
+            time.sleep(0.05)
+        assert seen_models == ["small-fast"]
+        assert store.get_session(sid).title == "Quick Hello"
+    finally:
+        manager.stop()

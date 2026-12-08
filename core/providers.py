@@ -13,8 +13,8 @@ import httpx
 
 from config.settings import Settings
 from core.client import LlamaClient, REPETITION_PARAMS, collapse_system_messages
-from core.nim import available_models, chat_completions_url, is_nim_endpoint
-from core.tools import parse_tool_calls, strip_tool_calls
+from core.nim import available_models, chat_completions_url, is_local_endpoint, is_nim_endpoint
+from core.tools import parse_tool_calls
 from utils import runlog
 
 
@@ -196,7 +196,9 @@ class NativeToolProvider:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
     ) -> bool:
-        """Prime the prompt cache with the exact agent prefix."""
+        """Prime the prompt cache on local llama-server (skip remote/NIM hosts)."""
+        if not is_local_endpoint(self.settings.base_url):
+            return False
         payload = self._payload(
             messages, tools, stream=False, temperature=0.0, max_tokens=1
         )
@@ -242,13 +244,20 @@ class NativeToolProvider:
         self._last_timings: dict[str, Any] = {}
         started = time.monotonic()
         last_error: Exception | None = None
+        first_token_ms: float | None = None
+        fallback_count = 0
+        fallback_ms = 0.0
+        active_model = self.settings.model
 
         for model in candidates:
+            active_model = model
+            attempt_started = time.monotonic()
             payload["model"] = model
             accumulated = {}
             text_buffer = []
             finish_reason = ""
             usage = {}
+            first_token_ms = None
             try:
                 async with httpx.AsyncClient(timeout=timeout) as client:
                     async with client.stream("POST", url, json=payload, headers=self._headers()) as response:
@@ -295,18 +304,26 @@ class NativeToolProvider:
                                 or message.get("reasoning_content")
                             )
                             if reasoning:
+                                if first_token_ms is None:
+                                    first_token_ms = round((time.monotonic() - started) * 1000, 1)
                                 yield ProviderEvent("reasoning", text=str(reasoning))
                             if content:
+                                if first_token_ms is None:
+                                    first_token_ms = round((time.monotonic() - started) * 1000, 1)
                                 text_buffer.append(str(content))
                                 yield ProviderEvent("text", text=str(content))
 
                             calls = delta.get("tool_calls") or message.get("tool_calls") or []
-                            if isinstance(calls, list):
+                            if isinstance(calls, list) and calls:
+                                if first_token_ms is None:
+                                    first_token_ms = round((time.monotonic() - started) * 1000, 1)
                                 for call in calls:
                                     self._accumulate_call(accumulated, call)
 
                             legacy = delta.get("function_call") or message.get("function_call")
                             if isinstance(legacy, dict):
+                                if first_token_ms is None:
+                                    first_token_ms = round((time.monotonic() - started) * 1000, 1)
                                 self._accumulate_call(
                                     accumulated,
                                     {"index": 0, "id": "call_0", "function": legacy},
@@ -315,13 +332,34 @@ class NativeToolProvider:
                             if choice.get("finish_reason"):
                                 finish_reason = str(choice["finish_reason"])
                 break
-            except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
+            except (
+                httpx.TimeoutException,
+                httpx.ConnectError,
+                httpx.ReadError,
+                httpx.HTTPStatusError,
+            ) as exc:
                 if text_buffer or accumulated:
                     raise
                 status = getattr(getattr(exc, "response", None), "status_code", 0)
-                if isinstance(exc, httpx.TimeoutException) or status in (429, 500, 502, 503, 504):
+                if isinstance(
+                    exc, (httpx.TimeoutException, httpx.ConnectError, httpx.ReadError)
+                ) or status in (429, 500, 502, 503, 504):
                     last_error = exc
-                    runlog.log({"type": "model_fallback", "from": model, "error": type(exc).__name__})
+                    attempt_ms = round((time.monotonic() - attempt_started) * 1000, 1)
+                    fallback_count += 1
+                    fallback_ms += attempt_ms
+                    runlog.log(
+                        {
+                            "type": "model_fallback",
+                            "from": model,
+                            "error": type(exc).__name__,
+                            **(
+                                {"status": status, "ms": attempt_ms}
+                                if runlog.timing_enabled()
+                                else {}
+                            ),
+                        }
+                    )
                     continue
                 raise
 
@@ -330,34 +368,51 @@ class NativeToolProvider:
 
         # Latency audit: prompt eval and generation time per step.
         timings = self._last_timings
-        runlog.log(
-            {
-                "type": "provider_step",
-                "provider": self.name,
-                "stream": True,
-                "ttft_ms": round((time.monotonic() - started) * 1000, 1),
-                "prompt_n": timings.get("prompt_n"),
-                "cache_n": timings.get("cache_n"),
-                "prompt_ms": timings.get("prompt_ms"),
-                "predicted_n": timings.get("predicted_n"),
-                "predicted_ms": timings.get("predicted_ms"),
-                "finish_reason": finish_reason,
-                "tool_calls": bool(accumulated),
-            }
-        )
+        step_record: dict[str, Any] = {
+            "type": "provider_step",
+            "provider": self.name,
+            "stream": True,
+            "ttft_ms": round((time.monotonic() - started) * 1000, 1),
+            "prompt_n": timings.get("prompt_n"),
+            "cache_n": timings.get("cache_n"),
+            "prompt_ms": timings.get("prompt_ms"),
+            "predicted_n": timings.get("predicted_n"),
+            "predicted_ms": timings.get("predicted_ms"),
+            "finish_reason": finish_reason,
+            "tool_calls": bool(accumulated),
+        }
+        if runlog.timing_enabled():
+            system_chars = sum(
+                len(json.dumps(message, ensure_ascii=False, default=str))
+                for message in payload["messages"]
+                if message.get("role") == "system"
+            )
+            msg_chars = sum(
+                len(json.dumps(message, ensure_ascii=False, default=str))
+                for message in payload["messages"]
+            )
+            tools_chars = len(json.dumps(tools, ensure_ascii=False, default=str))
+            step_record.update(
+                {
+                    "model": active_model,
+                    "first_token_ms": first_token_ms,
+                    "step_ms": round((time.monotonic() - started) * 1000, 1),
+                    "fallbacks": fallback_count,
+                    "fallback_ms": round(fallback_ms, 1),
+                    "usage_input_tokens": usage.get("input_tokens"),
+                    "usage_output_tokens": usage.get("output_tokens"),
+                    "usage_total_tokens": usage.get("total_tokens"),
+                    "system_tokens_est": system_chars // 4,
+                    "history_tokens_est": max(0, (msg_chars - system_chars) // 4),
+                    "prompt_tokens_est": msg_chars // 4,
+                    "tools_tokens_est": tools_chars // 4,
+                    "total_input_tokens_est": (msg_chars + tools_chars) // 4,
+                }
+            )
+        runlog.log(step_record)
 
         tool_calls = self._finalize_calls(accumulated)
-        if not tool_calls and text_buffer:
-            raw_text = "".join(text_buffer)
-            parsed = parse_tool_calls(raw_text)
-            tool_calls = [
-                ToolCall(id=f"call_{idx}", name=name, arguments=args)
-                for idx, (name, args) in enumerate(parsed)
-            ]
-            if tool_calls:
-                preamble = strip_tool_calls(raw_text)
-                if preamble != raw_text.strip():
-                    yield ProviderEvent("text_replace", text=preamble)
+        # Native tool mode must never infer tool calls from final prose/Markdown.
         if usage:
             yield ProviderEvent("usage", usage=usage)
         if tool_calls:
@@ -442,12 +497,39 @@ class PromptToolProvider:
         self.settings = settings
         self.client = client or LlamaClient(settings)
 
+    @staticmethod
+    def _inject_prompt_tools(
+        converted: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> None:
+        """Append prompt-mode tool declarations to system prompt when not already present."""
+        if not (tools and converted and converted[0].get("role") == "system"):
+            return
+        if "## Available Tools" in converted[0]["content"]:
+            return
+        lines = []
+        for item in tools:
+            fn = (item.get("function") or {}) if isinstance(item, dict) else {}
+            name = fn.get("name", "")
+            desc = fn.get("description", "")
+            params = (fn.get("parameters") or {}).get("properties", {})
+            if name:
+                lines.append(f"- {name}({', '.join(params)}): {desc}")
+        if lines:
+            converted[0]["content"] += (
+                "\n\n## Available Tools\n"
+                + "\n".join(lines)
+                + "\n\n## Tool Calling\nEmit explicit calls as:\n"
+                + '<tool_call>\n{"name": "read", "arguments": {"path": "src/main.py"}}\n</tool_call>'
+            )
+
     async def warmup(
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
     ) -> bool:
         converted = self._convert_messages(messages)
+        self._inject_prompt_tools(converted, tools)
         return await self.client.warmup(converted)
 
     async def stream(
@@ -459,6 +541,7 @@ class PromptToolProvider:
         max_tokens: int | None = None,
     ) -> AsyncIterator[ProviderEvent]:
         converted = self._convert_messages(messages)
+        self._inject_prompt_tools(converted, tools)
         buffer = ""
         try:
             # Web-search context makes the model think at length before
@@ -561,7 +644,9 @@ class ProviderRouter:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
     ) -> bool:
-        """Prime the prompt cache so the first real step is fast."""
+        """Prime the prompt cache so the first real step is fast on local servers."""
+        if not is_local_endpoint(self.settings.base_url):
+            return False
         if self.mode == "prompt":
             return await self.prompt.warmup(messages, tools)
         if not self._native_supported:

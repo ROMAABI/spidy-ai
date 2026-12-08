@@ -28,6 +28,9 @@ _NO_THINKING = "<|channel>Ok.<channel|>"
 
 _FENCE = re.compile(r"^\s*```[a-zA-Z]*\s*|\s*```\s*$")
 _JUNK = "\"'`*_#>“”‘’"
+_TITLE_TIMEOUT = 15.0
+_MAX_TITLE_USER_CHARS = 400
+_MAX_TITLE_REPLY_CHARS = 160
 
 
 def clean_title(raw: str, fallback: str) -> str:
@@ -43,8 +46,8 @@ def clean_title(raw: str, fallback: str) -> str:
 
 
 def _title_prompt(first_message: str, reply: str) -> str:
-    user = " ".join(first_message.split())[:1000]
-    assistant = " ".join(reply.split())[:300]
+    user = " ".join(first_message.split())[:_MAX_TITLE_USER_CHARS]
+    assistant = " ".join(reply.split())[:_MAX_TITLE_REPLY_CHARS]
     return (
         f"<start_of_turn>system\n{_TITLE_INSTRUCTION}<end_of_turn>\n"
         f"<start_of_turn>user\nUser: {user}\nAssistant: {assistant}<end_of_turn>\n"
@@ -176,8 +179,16 @@ class TitleManager:
                     del self._pending[session_id]
                     self._active = True
                 try:
+                    target_settings = (
+                        self.settings.with_fast_model()
+                        if hasattr(self.settings, "with_fast_model")
+                        else self.settings
+                    )
                     title = asyncio.run(
-                        generate_title(LlamaClient(self.settings), first, reply, first)
+                        asyncio.wait_for(
+                            generate_title(LlamaClient(target_settings), first, reply, first),
+                            timeout=_TITLE_TIMEOUT,
+                        )
                     )
                     self.store.set_auto_title(session_id, title)
                 except Exception:  # noqa: BLE001 - a title must never break chat

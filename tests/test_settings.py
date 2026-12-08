@@ -135,3 +135,22 @@ def test_warmup_can_be_disabled_by_env(
 
     monkeypatch.setenv("SPIDY_WARMUP", "yes")
     assert Settings.load().agent_warmup is True
+
+
+def test_fast_model_defaults_empty_and_roundtrips(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SPIDY_FAST_MODEL", raising=False)
+    default = Settings()
+    assert default.fast_model == ""
+    assert default.with_fast_model() is default
+
+    settings = Settings(fast_model="nvidia/nemotron-3.5-bolt-e4b")
+    assert settings.with_fast_model().model == "nvidia/nemotron-3.5-bolt-e4b"
+    settings.save_config()
+
+    loaded = Settings.load()
+    assert loaded.fast_model == "nvidia/nemotron-3.5-bolt-e4b"
+
+    monkeypatch.setenv("SPIDY_FAST_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
+    assert Settings.load().fast_model == "nvidia/nemotron-3.5-lightning-30b-a3b"

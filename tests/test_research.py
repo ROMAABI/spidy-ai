@@ -130,3 +130,53 @@ async def test_web_search_returns_empty_when_still_irrelevant(
         "Poco X7 Pro price India", searxng_url="http://local", deep_read=False
     )
     assert results == []
+
+
+@pytest.mark.asyncio
+async def test_research_timeouts_fail_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from utils import runlog
+
+    monkeypatch.delenv("SPIDY_TIMING", raising=False)
+    logged: list[dict] = []
+    monkeypatch.setattr(runlog, "log", lambda rec: logged.append(dict(rec)))
+
+    monkeypatch.setattr(research, "_REWRITE_TIMEOUT", 0.01)
+    monkeypatch.setattr(research, "_SEARCH_TIMEOUT", 0.05)
+    monkeypatch.setattr(research, "_DEEP_READ_TIMEOUT", 0.01)
+
+    class SlowLlm:
+        async def complete(self, *args, **kwargs):
+            await asyncio.sleep(0.2)
+            return "Slow Query"
+
+    rewritten = await research.rewrite_query("what is http2", [], SlowLlm(), "India")
+    assert rewritten  # falls back cleanly instead of blocking
+
+    async def slow_searxng(*args, **kwargs):
+        await asyncio.sleep(0.3)
+        return [{"title": "x", "url": "https://example.com"}]
+
+    monkeypatch.setattr(research, "_searxng_attempt", slow_searxng)
+    monkeypatch.setattr(research, "_search_duckduckgo", slow_searxng)
+    monkeypatch.setattr(research, "_search_ddg_lite", slow_searxng)
+    assert await research.web_search("latest xyz", searxng_url="http://local", deep_read=False) == []
+
+    async def slow_reader(*args, **kwargs):
+        await asyncio.sleep(0.2)
+        return "slow text", ""
+
+    monkeypatch.setattr(research, "_fetch_jina_reader", slow_reader)
+    enriched = await research._enrich(
+        [{"title": "x", "url": "https://example.com/a", "snippet": "s"}],
+        client=object(),  # type: ignore[arg-type]
+        ua="ua",
+        deep_read=True,
+    )
+    assert len(enriched) == 1
+    stages = {
+        r.get("stage")
+        for r in logged
+        if r.get("type") == "search_skipped" and r.get("reason") == "timeout"
+    }
+    assert {"rewrite", "search", "deep_read"} <= stages

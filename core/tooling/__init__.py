@@ -72,28 +72,28 @@ def build_default_registry(
     include_automation: bool = True,
 ) -> ToolRegistry:
     registry = ToolRegistry()
-    registry.register_all(filesystem_tools())
-    registry.register_all(shell_tools())
-    registry.register_all(patch_tools())
-    registry.register_all(audio_tools())
-    registry.register_all(notify_tools())
+    registry.register_all(filesystem_tools(), group="core")
+    registry.register_all(shell_tools(), group="core")
+    registry.register_all(patch_tools(), group="core")
+    registry.register_all(audio_tools(), group="audio")
+    registry.register_all(notify_tools(), group="notify")
     if include_git:
-        registry.register_all(git_tools())
+        registry.register_all(git_tools(), group="git")
     if include_web:
-        registry.register_all(web_tools())
+        registry.register_all(web_tools(), group="web")
     if include_computer:
-        registry.register_all(computer_tools())
-        registry.register_all(clipboard_read_tools())
-        registry.register_all(clipboard_write_tools())
-        registry.register_all(window_manage_tools())
-        registry.register_all(zen_screenshot_tools())
-        registry.register_all(ocr_tools())
-        registry.register_all(screen_record_tools())
-        registry.register_all(get_screen_state_tools())
+        registry.register_all(computer_tools(), group="gui")
+        registry.register_all(clipboard_read_tools(), group="gui")
+        registry.register_all(clipboard_write_tools(), group="gui")
+        registry.register_all(window_manage_tools(), group="gui")
+        registry.register_all(zen_screenshot_tools(), group="gui")
+        registry.register_all(ocr_tools(), group="gui")
+        registry.register_all(screen_record_tools(), group="gui")
+        registry.register_all(get_screen_state_tools(), group="gui")
     if include_browser:
-        registry.register_all(browser_tools())
+        registry.register_all(browser_tools(), group="browser")
     if include_zen:
-        registry.register_all(zen_tools())
+        registry.register_all(zen_tools(), group="zen")
     if include_automation:
-        registry.register_all(automation_tools())
+        registry.register_all(automation_tools(), group="automation")
     return registry

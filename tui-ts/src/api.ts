@@ -119,6 +119,11 @@ export interface PermissionConfig {
 
 export interface ResearchPrepare {
   search: boolean
+  timed_out?: boolean
+  stage?: string
+  timeout_stage?: string
+  timeout_message?: string
+  message?: string
   reason?: string
   query?: string
   rewritten?: string
@@ -488,7 +493,17 @@ export class SpidyClient {
   researchRead(
     query: string,
     results: ResearchResult[],
-  ): Promise<{ ok: boolean; query: string; context?: string; results: ResearchResult[]; error?: string }> {
+  ): Promise<{
+    ok: boolean
+    query: string
+    context?: string
+    results: ResearchResult[]
+    error?: string
+    timed_out?: boolean
+    stage?: string
+    timeout_stage?: string
+    timeout_message?: string
+  }> {
     return this.json(
       "/api/research/read",
       { method: "POST", body: JSON.stringify({ query, results }) },
@@ -606,12 +621,14 @@ export class SpidyClient {
     attachments?: AttachmentDescriptor[],
     sampling?: Sampling,
     system?: string,
+    searchChecked?: boolean,
   ): Promise<void> {
     const body: Record<string, unknown> = { session_id: sessionId, message }
     if (context) body.context = context
     if (attachments?.length) body.attachments = attachments
     if (sampling) body.sampling = sampling
     if (system) body.system = system
+    if (searchChecked) body.search_checked = true
     const response = await fetch(`${this.base}/api/agent`, {
       method: "POST",
       headers: this.headers({ Accept: "text/event-stream" }),

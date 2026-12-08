@@ -873,3 +873,200 @@ def test_tool_output_reaches_model_and_ui_byte_identical(
     turns = [r for r in records if r.get("type") == "turn"]
     assert turns and turns[-1]["outcome"] == "complete"
     assert turns[-1]["tool_calls"] == 1
+
+
+def test_final_reply_with_code_snippet_executes_no_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: a final answer containing filename + code fence must not execute write."""
+    target = tmp_path / "demo.py"
+    target.write_text("keep_me = True\n", encoding="utf-8")
+    snippet = (
+        "**Found in `demo.py`:**\n\n"
+        "```python\n"
+        "# demo.py\n"
+        "def __init__(self):\n"
+        "    pass\n"
+        "```\n"
+    )
+    settings = Settings(model="test")
+    agent = AgentOrchestrator(settings=settings, workspace_dir=str(tmp_path), provider_mode="native")
+    import core.providers as providers_mod
+
+    class FakeResp:
+        status_code = 200
+        text = ""
+
+        async def aread(self) -> None:
+            return None
+
+        async def aiter_lines(self):
+            yield f"data: {json.dumps({'choices': [{'delta': {'content': snippet}, 'finish_reason': 'stop'}]})}"
+            yield "data: [DONE]"
+
+    class FakeHttp:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return None
+
+        def stream(self, *a, **kw):
+            class CM:
+                async def __aenter__(self):
+                    return FakeResp()
+
+                async def __aexit__(self, *a):
+                    return None
+
+            return CM()
+
+    monkeypatch.setattr(providers_mod.httpx, "AsyncClient", lambda **kw: FakeHttp())
+    store = SessionStore(tmp_path / "s.sqlite3")
+    sid = store.create_session()
+    agent.store = store
+    agent.session_id = sid
+    events = asyncio.run(collect(agent, store, sid))
+    assert not any(e.type == "tool_start" for e in events)
+    assert target.read_text(encoding="utf-8") == "keep_me = True\n"
+
+
+def test_lazy_tool_groups_and_screen_frame_pruning(tmp_path: Path) -> None:
+    agent = AgentOrchestrator(settings=Settings(model="test"), workspace_dir=str(tmp_path))
+    assert "## Available Tools" not in agent.system_prompt
+
+    simple = agent._prepare([{"role": "user", "content": "Read pyproject.toml"}])
+    simple_names = {t["function"]["name"] for t in agent._tools_for_step(simple)}
+    assert {"read", "write", "edit", "bash"} <= simple_names
+    assert "gui_click" not in simple_names
+    assert "zen_open" not in simple_names
+    assert "browser_navigate" not in simple_names
+
+    zen_conv = agent._prepare([{"role": "user", "content": "Open YouTube in Zen browser"}])
+    zen_names = {t["function"]["name"] for t in agent._tools_for_step(zen_conv)}
+    assert "zen_open" in zen_names
+    assert "browser_navigate" in zen_names
+    assert "gui_click" not in zen_names
+
+    # Screen frame pruning keeps only the latest 1 screen frame and preserves user images.
+    conv = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": [{"type": "text", "text": "user shot"}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,u1"}}]},
+        {"role": "user", "content": [{"type": "text", "text": "[live screen keyframe]"}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,f1"}}]},
+        {"role": "assistant", "content": "step1"},
+        {"role": "user", "content": [{"type": "text", "text": "[screen after action]"}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,f2"}}]},
+        {"role": "user", "content": [{"type": "text", "text": "[live screen keyframe]"}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,f3"}}]},
+    ]
+    agent._prune_screen_frames(conv, keep=1)
+    urls = [
+        msg["content"][1]["image_url"]["url"]
+        for msg in conv
+        if isinstance(msg.get("content"), list)
+    ]
+    assert urls == ["data:image/jpeg;base64,u1", "data:image/jpeg;base64,f3"]
+
+
+def test_tool_group_escape_hatch_unlocks_zen_and_browser_by_step_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If step 1 filtered out zen/browser, calling or requesting them unlocks them for step 2."""
+    # Real pattern check: "open youtube" exposes zen & browser tools right away (<= step 2).
+    agent_default = AgentOrchestrator(settings=Settings(model="test"), workspace_dir=str(tmp_path))
+    default_tools = {
+        t["function"]["name"]
+        for t in agent_default._tools_for_step(
+            agent_default._prepare([{"role": "user", "content": "open youtube"}])
+        )
+    }
+    assert "zen_open" in default_tools
+    assert "browser_navigate" in default_tools
+
+    # Escape hatch A: simulate step 1 filtered down to core-only; model requests zen/browser in text.
+    class FakeProvider:
+        def __init__(self) -> None:
+            self.last_provider = "native"
+            self.seen_tool_names: list[set[str]] = []
+
+        async def warmup(self, messages, tools) -> bool:
+            return False
+
+        async def stream(self, messages, tools, **_kw):
+            names = {t["function"]["name"] for t in tools}
+            self.seen_tool_names.append(names)
+            if len(self.seen_tool_names) == 1:
+                yield ProviderEvent(
+                    "text",
+                    text="I don't have zen_open or browser_navigate tools available right now.",
+                )
+                yield ProviderEvent("done", finish_reason="stop")
+                return
+            yield ProviderEvent("text", text="Opened YouTube.")
+            yield ProviderEvent("done", finish_reason="stop")
+
+    provider = FakeProvider()
+    store1 = SessionStore(tmp_path / "s.sqlite3")
+    sid1 = store1.create_session()
+    store1.add_message(sid1, "user", "open my video")
+    agent = AgentOrchestrator(
+        settings=Settings(model="test"),
+        workspace_dir=str(tmp_path),
+        store=store1,
+        session_id=sid1,
+    )
+    agent.provider = provider  # type: ignore[assignment]
+    # Force step 1 to omit optional groups so the escape hatch must unlock them.
+    monkeypatch.setattr(agent, "_GROUP_PATTERNS", ())
+    events = asyncio.run(collect(agent, store1, sid1))
+    assert len(provider.seen_tool_names) == 2
+    assert "zen_open" not in provider.seen_tool_names[0]
+    assert "zen_open" in provider.seen_tool_names[1]
+    assert "browser_navigate" in provider.seen_tool_names[1]
+    assert any(e.type == "tool_group_unlocked" for e in events)
+    assert any(e.type == "complete" for e in events)
+
+    # Escape hatch B: step 1 filtered out zen/browser, model calls a filtered/prefixed tool -> step 2 gets group instead of failing.
+    class FakeCallProvider:
+        def __init__(self) -> None:
+            self.last_provider = "native"
+            self.seen_tool_names: list[set[str]] = []
+
+        async def warmup(self, messages, tools) -> bool:
+            return False
+
+        async def stream(self, messages, tools, **_kw):
+            names = {t["function"]["name"] for t in tools}
+            self.seen_tool_names.append(names)
+            if len(self.seen_tool_names) == 1:
+                yield ProviderEvent(
+                    "tool_calls",
+                    tool_calls=[
+                        ToolCall(
+                            id="c1",
+                            name="browser_open_tab",
+                            arguments={"url": "https://youtube.com"},
+                        )
+                    ],
+                )
+                yield ProviderEvent("done", finish_reason="tool_calls")
+                return
+            yield ProviderEvent("text", text="Browser group unlocked and ready.")
+            yield ProviderEvent("done", finish_reason="stop")
+
+    call_provider = FakeCallProvider()
+    store2 = SessionStore(tmp_path / "s2.sqlite3")
+    sid2 = store2.create_session()
+    store2.add_message(sid2, "user", "open youtube")
+    agent2 = AgentOrchestrator(
+        settings=Settings(model="test"),
+        workspace_dir=str(tmp_path),
+        store=store2,
+        session_id=sid2,
+    )
+    agent2.provider = call_provider  # type: ignore[assignment]
+    monkeypatch.setattr(agent2, "_GROUP_PATTERNS", ())
+    events2 = asyncio.run(collect(agent2, store2, sid2))
+    assert len(call_provider.seen_tool_names) == 2
+    assert "browser_navigate" not in call_provider.seen_tool_names[0]
+    assert "browser_navigate" in call_provider.seen_tool_names[1]
+    assert not any(e.type == "completion_warning" for e in events2)
+    assert any(e.type == "complete" for e in events2)

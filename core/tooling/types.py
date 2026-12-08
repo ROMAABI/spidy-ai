@@ -93,9 +93,13 @@ ToolHandler = Callable[[ToolContext, dict[str, Any]], Awaitable[ToolResult] | To
 
 
 def _strip_descriptions(value: Any) -> Any:
-    """Recursively remove `description` fields from a JSON schema."""
+    """Recursively remove `description` and redundant strict schema boilerplate."""
     if isinstance(value, dict):
-        return {key: _strip_descriptions(item) for key, item in value.items() if key != "description"}
+        return {
+            key: _strip_descriptions(item)
+            for key, item in value.items()
+            if key not in ("description", "additionalProperties")
+        }
     if isinstance(value, list):
         return [_strip_descriptions(item) for item in value]
     return value
@@ -112,18 +116,19 @@ class ToolSpec:
     permission: str = "read"
     aliases: tuple[str, ...] = ()
     max_output_chars: int = 30_000
+    group: str = "core"
 
     def openai_schema(self, compact: bool = True) -> dict[str, Any]:
         """Schema sent to the model.
 
         Compact mode keeps every tool, required field and type but drops the
         verbose per-property descriptions. Those cost thousands of prompt
-        tokens on a CPU-only model and are rarely needed for obvious names.
+        tokens and are rarely needed for obvious names.
         """
         description = self.description
         parameters = self.parameters
         if compact:
-            description = description.strip().splitlines()[0][:140] if description else self.name
+            description = description.strip().splitlines()[0][:100] if description else self.name
             parameters = _strip_descriptions(self.parameters)
         return {
             "type": "function",

@@ -40,6 +40,7 @@ _TOOL_CALL_RE = re.compile(
     r"<tool_call(?:\s+name=[\"'](?P<attr_name>[^\"']+)[\"'])?>(?P<body>.*?)</tool_call>",
     re.DOTALL | re.IGNORECASE,
 )
+_FENCE_BLOCK_RE = re.compile(r"```.*?(?:```|$)", re.DOTALL)
 
 
 def strip_tool_calls(text: str) -> str:
@@ -92,10 +93,12 @@ class WorkspaceTools:
 
 
 def parse_tool_calls(text: str) -> list[tuple[str, dict[str, Any]]]:
-    """Extract tool calls from model output in XML or JSON formats."""
+    """Extract explicit ``<tool_call>`` calls outside Markdown code fences."""
     calls: list[tuple[str, dict[str, Any]]] = []
+    # Never treat code examples or prose snippets inside Markdown fences as tool calls.
+    un_fenced = _FENCE_BLOCK_RE.sub("", text or "")
 
-    for match in _TOOL_CALL_RE.finditer(text):
+    for match in _TOOL_CALL_RE.finditer(un_fenced):
         attr_name = match.group("attr_name")
         body = match.group("body").strip()
         try:
@@ -118,82 +121,6 @@ def parse_tool_calls(text: str) -> list[tuple[str, dict[str, Any]]]:
         except Exception:
             if attr_name:
                 calls.append((attr_name.strip(), {}))
-
-    if not calls:
-        code_blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-        for block in code_blocks:
-            try:
-                data = json.loads(block)
-                if isinstance(data, dict):
-                    name = data.get("name") or data.get("tool")
-                    args = data.get("arguments") or data.get("args") or {}
-                    if name and isinstance(args, dict):
-                        calls.append((str(name).strip(), args))
-            except Exception:
-                continue
-
-    if not calls:
-        pattern = re.compile(r"```([a-zA-Z0-9_\-+]*)\s*\n(.*?)```", re.DOTALL)
-        for match in pattern.finditer(text):
-            lang = match.group(1).lower().strip()
-            code = match.group(2)
-            start_idx = match.start()
-            if not code.strip():
-                continue
-
-            if lang in ("bash", "sh", "shell", "console", "terminal") and len(code.splitlines()) <= 5:
-                first_line = code.strip().splitlines()[0]
-                if any(
-                    first_line.startswith(cmd)
-                    for cmd in ("python", "pytest", "npm", "pip", "cat", "ls", "node", "cargo", "git")
-                ):
-                    calls.append(("bash", {"command": code.strip()}))
-                    continue
-
-            lines = code.splitlines()[:3]
-            filename = None
-            for line in lines:
-                found = re.search(
-                    r"(?:#|//|<!--|/\*)\s*(?:filename|filepath|file)?[:=\s]+"
-                    r"([a-zA-Z0-9_\-./]+\.[a-zA-Z0-9_]+)",
-                    line,
-                    re.IGNORECASE,
-                )
-                if found:
-                    filename = found.group(1).strip()
-                    break
-
-            if not filename:
-                preceding = text[max(0, start_idx - 250) : start_idx]
-                found = re.search(
-                    r"(?:file|filename|save to|saved to|write to|create|created|into|named|path|in)"
-                    r"\s+[`'\"]?([a-zA-Z0-9_\-./]+\.[a-zA-Z0-9_]+)",
-                    preceding,
-                    re.IGNORECASE,
-                )
-                if found:
-                    filename = found.group(1).strip("`'\": ")
-                else:
-                    header = re.search(
-                        r"(?:###|\*\*|`)\s*([a-zA-Z0-9_\-./]+\.[a-zA-Z0-9_]+)\s*(?:###|\*\*|`)",
-                        preceding,
-                    )
-                    if header:
-                        filename = header.group(1).strip("`'\": ")
-                    else:
-                        extensions = re.findall(
-                            r"\b([a-zA-Z0-9_\-./]+\.(?:py|js|ts|html|css|json|sh|bash|go|rs|c|cpp|h|md|txt|toml|yaml|yml))\b",
-                            preceding,
-                        )
-                        if extensions:
-                            filename = extensions[-1].strip("`'\": ")
-
-            if not filename and lang in ("py", "python", "js", "html", "sh", "bash") and len(code.splitlines()) >= 2:
-                ext_map = {"python": "py", "py": "py", "js": "js", "html": "html", "sh": "sh", "bash": "sh"}
-                filename = f"main.{ext_map.get(lang, 'txt')}"
-
-            if filename:
-                calls.append(("write", {"path": filename, "content": code}))
 
     return calls
 
@@ -356,7 +283,7 @@ def load_workspace_instructions(
 
 def build_agent_system_prompt(
     workspace: str,
-    tool_catalog: str,
+    tool_catalog: str = "",
     skills: str = "",
     instructions: str | None = None,
 ) -> str:
@@ -372,10 +299,19 @@ def build_agent_system_prompt(
         )
     else:
         instructions_block = ""
-    base = (
-        AGENT_SYSTEM_PROMPT.replace("{WORKSPACE}", workspace)
-        .replace("{TOOL_CATALOG}", tool_catalog)
-        .replace("{SKILLS}", skills_block)
-    )
+    base = AGENT_SYSTEM_PROMPT.replace("{WORKSPACE}", workspace).replace("{SKILLS}", skills_block)
+    if tool_catalog.strip():
+        base = base.replace("{TOOL_CATALOG}", tool_catalog)
+    else:
+        # Native tool schemas already carry every tool definition; drop both
+        # the redundant text catalog and the XML tool-calling fallback section.
+        base = base.replace("\n## Available Tools\n{TOOL_CATALOG}\n", "\n")
+        base = re.sub(
+            r"\n## Tool Calling\n.*?\n(?=## Completion\b)",
+            "\n",
+            base,
+            flags=re.DOTALL,
+        )
+    base = re.sub(r"\n{3,}", "\n\n", base)
     # Insert instructions last so their contents are never treated as templates.
     return base.replace("{INSTRUCTIONS}", instructions_block)

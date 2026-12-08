@@ -122,10 +122,8 @@ class SkillsManager:
     def summary(self) -> str:
         if not self.skills:
             return ""
-        lines = ["Available skills (call the `skill` tool with a name to load full instructions):"]
-        for skill in sorted(self.skills.values(), key=lambda item: item.name):
-            lines.append(f"- {skill.name}: {skill.description}")
-        return "\n".join(lines)
+        names = ", ".join(sorted(self.skills))
+        return f"Available skills (call `skill` tool with name to load): {names}"
 
     def get(self, name: str) -> Skill | None:
         if name in self.skills:
@@ -173,6 +171,7 @@ class SkillsManager:
                 ),
                 handler=skill_tool,
                 permission="read",
+                group="skills",
             ),
             ToolSpec(
                 name="skills_list",
@@ -180,5 +179,6 @@ class SkillsManager:
                 parameters=object_schema({}),
                 handler=list_tool,
                 permission="read",
+                group="skills",
             ),
         ]

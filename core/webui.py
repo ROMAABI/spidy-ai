@@ -303,9 +303,22 @@ class SpidyWebServer:
                     handler.emit({"type": "token", "content": chunk})
             elapsed = max(time.monotonic() - started, 0.001)
             ttft = (first_at - started) if first_at else elapsed
+            if runlog.timing_enabled():
+                runlog.log(
+                    {
+                        "type": "chat_turn",
+                        "session_id": session_id,
+                        "total_ms": round(elapsed * 1000, 1),
+                        "ttft_ms": round(ttft * 1000, 1),
+                        "tokens": tokens,
+                        "prompt_tokens": prompt_tokens,
+                        "prompt_tokens_est": sum(
+                            len(json.dumps(m, ensure_ascii=False, default=str)) for m in messages
+                        ) // 4,
+                    }
+                )
             if text.strip():
                 self.store.add_message(session_id, "assistant", text)
-                self.queue_title(session_id, text)
             handler.emit(
                 {
                     "type": "done",
@@ -315,6 +328,8 @@ class SpidyWebServer:
                     "prompt_tokens": prompt_tokens,
                 }
             )
+            if text.strip():
+                self.queue_title(session_id, text)
         except (BrokenPipeError, ConnectionResetError):
             if text.strip():
                 self.store.add_message(session_id, "assistant", text)
@@ -792,8 +807,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.spidy.store.add_message(session_id, "assistant", answer)
             self.emit({"type": "text", "content": answer})
             self.emit({"type": "complete", "content": answer})
-            self.spidy.queue_title(session_id, answer)
             self.emit_done()
+            self.spidy.queue_title(session_id, answer)
             return
 
         try:
@@ -804,7 +819,12 @@ class _Handler(BaseHTTPRequestHandler):
                 attachments = [relocate_attachment(dict(a), session_id) for a in attachments]
                 self.spidy._log_attachments(session_id, attachments)
             run = self.spidy.agent.start(
-                session_id, message, context=context, attachments=attachments, sampling=sampling
+                session_id,
+                message,
+                context=context,
+                attachments=attachments,
+                sampling=sampling,
+                search_checked=bool(body.get("search_checked")),
             )
             self.emit({"type": "run", "run_id": run.run_id, "session_id": session_id})
             self._drain(run)
@@ -814,6 +834,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _drain(self, run: Any) -> None:
         """Forward agent events until the run closes, with SSE keep-alives."""
         last_event = time.monotonic()
+        complete_reply: str | None = None
         while True:
             try:
                 event = run.events.get(timeout=15)
@@ -841,13 +862,15 @@ class _Handler(BaseHTTPRequestHandler):
             if event is None:
                 break
             if event.get("type") == "complete" and isinstance(event.get("content"), str):
-                self.spidy.queue_title(run.session_id, event["content"])
+                complete_reply = event["content"]
             try:
                 self.emit(event)
             except (BrokenPipeError, ConnectionResetError):
                 self.spidy.agent.abort(run.run_id)
                 return
         self.emit_done()
+        if complete_reply is not None:
+            self.spidy.queue_title(run.session_id, complete_reply)
 
     def _abort_agent(self) -> None:
         try:
@@ -1081,50 +1104,156 @@ class _Handler(BaseHTTPRequestHandler):
         deep_read = bool(body.get("deep_read", True))
 
         async def run() -> dict[str, Any]:
-            from core.orchestrator import decide_search
-            from core.research import format_context, intent_of, query_entity, rewrite_query, web_search
+            from core.orchestrator import decide_search, reset_judge_timeout, take_judge_timeout
+            from core.research import (
+                _DEEP_READ_TIMEOUT,
+                _SEARCH_TIMEOUT,
+                format_context,
+                intent_of,
+                query_entity,
+                reset_timeout_stage,
+                rewrite_query,
+                take_timeout_stage,
+                web_search,
+            )
 
             settings = self.spidy.settings
-            client = LlamaClient(settings)
+            client = LlamaClient(settings.with_fast_model())
+            prep_started = time.monotonic()
+            reset_judge_timeout()
+            reset_timeout_stage()
             needs, queries = await decide_search(message, client)
+            judge_timed_out = take_judge_timeout()
             if not needs:
+                if runlog.timing_enabled():
+                    runlog.log(
+                        {
+                            "type": "search_prepare",
+                            "search": False,
+                            "timed_out": judge_timed_out,
+                            "ms": round((time.monotonic() - prep_started) * 1000, 1),
+                        }
+                    )
+                if judge_timed_out:
+                    return {
+                        "search": False,
+                        "timed_out": True,
+                        "stage": "judge",
+                        "reason": "timeout",
+                        "message": "search skipped (timeout)",
+                    }
                 return {"search": False}
             rewritten = await rewrite_query(
                 queries[0] if queries else message, history, client, settings.search_region
             )
+            timeout_stage = take_timeout_stage()
             candidates = [rewritten] + [
                 query for query in queries + [message] if query != rewritten
             ]
             intent = intent_of(rewritten)
             started = time.monotonic()
-            for query in candidates:
-                try:
-                    results = await web_search(
-                        query, searxng_url=settings.searxng_url,
-                        deep_read=deep_read, intent=intent,
-                    )
-                except Exception:  # noqa: BLE001 - fall through to the next query
-                    results = []
-                if results:
-                    response: dict[str, Any] = {
-                        "search": True,
-                        "query": query,
-                        "rewritten": rewritten,
-                        "intent": intent,
-                        "results": [self._result_payload(item) for item in results],
-                        "elapsed": round(time.monotonic() - started, 3),
+            budget = _SEARCH_TIMEOUT + (_DEEP_READ_TIMEOUT if deep_read else 0.0)
+            timed_out = False
+
+            async def _run_candidates() -> list[dict[str, str]]:
+                for query in candidates:
+                    try:
+                        found = await web_search(
+                            query,
+                            searxng_url=settings.searxng_url,
+                            deep_read=deep_read,
+                            intent=intent,
+                        )
+                    except Exception:  # noqa: BLE001 - fall through to the next query
+                        found = []
+                    if found:
+                        return [(query, found)]  # type: ignore[return-value]
+                return []
+
+            chosen: list[Any] = []
+            try:
+                chosen = await asyncio.wait_for(_run_candidates(), timeout=budget)
+            except asyncio.TimeoutError:
+                timed_out = True
+                timeout_stage = "search"
+                runlog.log(
+                    {
+                        "type": "search_skipped",
+                        "stage": "search",
+                        "reason": "timeout",
+                        "timeout_s": budget,
+                        "query": rewritten,
+                        "ms": round((time.monotonic() - started) * 1000, 1),
                     }
-                    # The one-shot callers (classic flow, web UI) also want the
-                    # deep-read context; the TS client runs the second phase
-                    # itself so it can show a "reading…" status in between.
-                    if deep_read:
-                        response["context"] = format_context(results)
-                    return response
+                )
+            else:
+                inner_stage = take_timeout_stage()
+                if inner_stage:
+                    timeout_stage = inner_stage
+                    if not chosen and inner_stage in ("search", "deep_read"):
+                        timed_out = True
+
+            if chosen:
+                query, results = chosen[0]
+                response: dict[str, Any] = {
+                    "search": True,
+                    "query": query,
+                    "rewritten": rewritten,
+                    "intent": intent,
+                    "results": [self._result_payload(item) for item in results],
+                    "elapsed": round(time.monotonic() - started, 3),
+                }
+                if timeout_stage:
+                    response["timeout_stage"] = timeout_stage
+                    response["timeout_message"] = "search skipped (timeout)"
+                # The one-shot callers also want the deep-read context; the TS
+                # client runs the second phase itself so it can show a
+                # "reading…" status in between.
+                if deep_read:
+                    response["context"] = format_context(results)
+                if runlog.timing_enabled():
+                    runlog.log(
+                        {
+                            "type": "search_prepare",
+                            "search": True,
+                            "results": len(results),
+                            "ms": round((time.monotonic() - prep_started) * 1000, 1),
+                        }
+                    )
+                return response
+
+            if timed_out:
+                if runlog.timing_enabled():
+                    runlog.log(
+                        {
+                            "type": "search_prepare",
+                            "search": False,
+                            "timed_out": True,
+                            "stage": timeout_stage or "search",
+                            "ms": round((time.monotonic() - prep_started) * 1000, 1),
+                        }
+                    )
+                return {
+                    "search": False,
+                    "timed_out": True,
+                    "stage": timeout_stage or "search",
+                    "reason": "timeout",
+                    "message": "search skipped (timeout)",
+                }
             # Every query came back empty: tell the client why, so it can show
             # a clear error instead of silently answering from memory.
             from core.research import check_searxng_health
 
             healthy, detail = await check_searxng_health(settings.searxng_url)
+            if runlog.timing_enabled():
+                runlog.log(
+                    {
+                        "type": "search_prepare",
+                        "search": True,
+                        "results": 0,
+                        "ms": round((time.monotonic() - prep_started) * 1000, 1),
+                    }
+                )
             return {
                 "search": True,
                 "query": rewritten,
@@ -1173,14 +1302,38 @@ class _Handler(BaseHTTPRequestHandler):
 
         async def run() -> dict[str, Any]:
             from core.research import (
-                _SEARCH_TIMEOUT, _USER_AGENTS, _enrich, format_context, intent_of,
-                relevant_results,
+                _DEEP_READ_TIMEOUT, _USER_AGENTS, _enrich, format_context, intent_of,
+                relevant_results, reset_timeout_stage, take_timeout_stage,
             )
 
-            async with httpx.AsyncClient(
-                timeout=_SEARCH_TIMEOUT + 2, follow_redirects=True
-            ) as client:
-                enriched = await _enrich(results, client, _USER_AGENTS[0], deep_read=True)
+            reset_timeout_stage()
+            try:
+                async with httpx.AsyncClient(
+                    timeout=_DEEP_READ_TIMEOUT, follow_redirects=True
+                ) as client:
+                    enriched = await asyncio.wait_for(
+                        _enrich(results, client, _USER_AGENTS[0], deep_read=True),
+                        timeout=_DEEP_READ_TIMEOUT,
+                    )
+            except asyncio.TimeoutError:
+                runlog.log(
+                    {
+                        "type": "search_skipped",
+                        "stage": "deep_read",
+                        "reason": "timeout",
+                        "timeout_s": _DEEP_READ_TIMEOUT,
+                        "query": query,
+                    }
+                )
+                return {
+                    "ok": False,
+                    "timed_out": True,
+                    "stage": "deep_read",
+                    "reason": "timeout",
+                    "error": "search skipped (timeout)",
+                    "results": [],
+                }
+            inner_stage = take_timeout_stage()
 
             # Only sources whose page text was actually fetched are fed to the
             # model and shown in the sources block.
@@ -1189,8 +1342,17 @@ class _Handler(BaseHTTPRequestHandler):
                 if item.get("excerpt")
             ]
             if not used:
+                if inner_stage == "deep_read":
+                    return {
+                        "ok": False,
+                        "timed_out": True,
+                        "stage": "deep_read",
+                        "reason": "timeout",
+                        "error": "search skipped (timeout)",
+                        "results": [],
+                    }
                 return {"ok": False, "error": "no page text could be fetched", "results": []}
-            return {
+            payload: dict[str, Any] = {
                 "ok": True,
                 "query": query,
                 "context": format_context(used),
@@ -1199,6 +1361,10 @@ class _Handler(BaseHTTPRequestHandler):
                     for item in used
                 ],
             }
+            if inner_stage == "deep_read":
+                payload["timeout_stage"] = "deep_read"
+                payload["timeout_message"] = "search skipped (timeout)"
+            return payload
 
         self._json(asyncio.run(run()))
 

@@ -230,15 +230,214 @@ class AgentOrchestrator:
                 skills_summary = skills.summary()
             except Exception:
                 skills_summary = ""
+        tool_catalog = (
+            self.registry.prompt_catalog() if self.provider.mode == "prompt" else ""
+        )
         self.system_prompt = system_prompt or build_agent_system_prompt(
             self.workspace,
-            self.registry.prompt_catalog(),
+            tool_catalog,
             skills_summary,
         )
         if extra_context.strip():
             # Web research context rides into the agent's system prompt.
             self.system_prompt = f"{self.system_prompt}\n\n{extra_context.strip()}"
         self._permission_lock = asyncio.Lock()
+
+    # ── Lazy tool-group selection ───────────────────────────────────────
+
+    _GROUP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+        ("gui", re.compile(
+            r"\b(gui|screen|screenshot|window|windows|hypr|hyprland|mouse|click|double_click|"
+            r"right_click|drag|scroll|hotkey|key|type_text|clipboard|paste|copy|ocr|record|"
+            r"process|processes|ps|system_info|ram|cpu|disk|battery|brightness|focus|workspace|"
+            r"monitor|launch|desktop|open_app|close_app|window_focus|window_manage|kill_process)\b",
+            re.IGNORECASE,
+        )),
+        ("browser", re.compile(
+            r"\b(browser|playwright|chromium|chrome|tab|tabs|webpage|website|site|navigate|"
+            r"click|form|login|scrape|snapshot|eval|url|https?://|youtube|spotify|soundcloud|instagram)\b",
+            re.IGNORECASE,
+        )),
+        ("zen", re.compile(
+            r"\b(zen|zen_|firefox|tab|tabs|browser|youtube|yt|spotify|soundcloud|instagram|"
+            r"video|reel|reels|play|pause|music|song|fullscreen|fullwidth|unmute|watch|https?://)\b",
+            re.IGNORECASE,
+        )),
+        ("git", re.compile(
+            r"\b(git|commit|diff|branch|status|stash|rebase|merge|checkout|staged|unstaged|"
+            r"blame|repo|log|pull|push)\b",
+            re.IGNORECASE,
+        )),
+        ("web", re.compile(
+            r"\b(web_search|webfetch|search the web|look up|fetch|scrape|https?://|"
+            r"price|buy|latest|news|availability)\b",
+            re.IGNORECASE,
+        )),
+        ("lsp", re.compile(
+            r"\b(lsp|diagnostic|diagnostics|hover|definition|references|symbols|type error|lint)\b",
+            re.IGNORECASE,
+        )),
+        ("audio", re.compile(
+            r"\b(volume|mute|unmute|audio|sound|speaker|mic|brightness)\b",
+            re.IGNORECASE,
+        )),
+        ("notify", re.compile(r"\b(notify|notification|alert|remind)\b", re.IGNORECASE)),
+        ("automation", re.compile(
+            r"\b(automation|automate|schedule|cron|timer|interval|recurring|nod)\b",
+            re.IGNORECASE,
+        )),
+    )
+
+    _PREFIX_GROUPS: tuple[tuple[str, str], ...] = (
+        ("zen_", "zen"),
+        ("browser_", "browser"),
+        ("gui_", "gui"),
+        ("clipboard_", "gui"),
+        ("window_", "gui"),
+        ("ocr_", "gui"),
+        ("screen_", "gui"),
+        ("get_screen_", "gui"),
+        ("git_", "git"),
+        ("web_", "web"),
+        ("lsp_", "lsp"),
+        ("audio_", "audio"),
+        ("notify_", "notify"),
+        ("automation_", "automation"),
+    )
+
+    _GROUP_ALIASES: dict[str, str] = {
+        "zen": "zen",
+        "browser": "browser",
+        "gui": "gui",
+        "git": "git",
+        "web": "web",
+        "webfetch": "web",
+        "lsp": "lsp",
+        "audio": "audio",
+        "notify": "notify",
+        "automation": "automation",
+    }
+
+    _REQUEST_PHRASE_RE: re.Pattern[str] = re.compile(
+        r"\b(don'?t have|do not have|missing|no\s+\w*\s*tools?|"
+        r"need\s+(?:\w+\s+){0,2}tools?|request(?:ing)?|unavailable|"
+        r"not available|not provided|enable|unlock|cannot access|"
+        r"can'?t access|unable to)\b",
+        re.IGNORECASE,
+    )
+
+    def _group_for_tool_name(self, name: str) -> str | None:
+        """Resolve a tool or alias/prefix name to its registry group."""
+        spec = self.registry.get(name)
+        if spec is not None:
+            return spec.group
+        low = (name or "").strip().lower()
+        if not low:
+            return None
+        if low in self._GROUP_ALIASES:
+            return self._GROUP_ALIASES[low]
+        for prefix, group in self._PREFIX_GROUPS:
+            if low.startswith(prefix):
+                return group
+        return None
+
+    def _optional_tool_map(self) -> dict[str, str]:
+        """Map non-core registered tool names and aliases to their group."""
+        mapping: dict[str, str] = {}
+        for spec in self.registry.specs():
+            if spec.group == "core":
+                continue
+            mapping[spec.name.lower()] = spec.group
+            for alias in spec.aliases:
+                mapping[alias.lower()] = spec.group
+        return mapping
+
+    def _detect_requested_groups(
+        self,
+        text: str,
+        reasoning: str,
+        active_groups: set[str],
+        *,
+        step: int,
+    ) -> set[str]:
+        """Detect filtered-out tool groups requested by the model when it omits tool_calls."""
+        combined = f"{text}\n{reasoning}".strip()
+        if not combined:
+            return set()
+        found: set[str] = set()
+        tokens = set(re.findall(r"[a-z0-9_]+", combined.lower()))
+        has_request_phrase = bool(self._REQUEST_PHRASE_RE.search(combined))
+
+        # Exact filtered-out tool names mentioned on step 1 or with request wording.
+        if step == 1 or has_request_phrase:
+            for tool_name, group in self._optional_tool_map().items():
+                if group not in active_groups and tool_name in tokens:
+                    found.add(group)
+
+        # Group/capability requests (e.g. "I don't have browser/zen tools").
+        if has_request_phrase:
+            for group, pattern in self._GROUP_PATTERNS:
+                if group not in active_groups and pattern.search(combined):
+                    found.add(group)
+        return found - active_groups
+
+    def _select_tool_groups(
+        self,
+        conversation: list[dict[str, Any]],
+        *,
+        extra_groups: set[str] | None = None,
+    ) -> set[str]:
+        """Always send core/skills/mcp; unlock optional groups when conversation needs them."""
+        groups: set[str] = {"core", "skills", "mcp"}
+        if extra_groups:
+            groups.update(extra_groups)
+        parts: list[str] = []
+        used_tools: set[str] = set()
+        for message in conversation:
+            role = message.get("role")
+            if role not in ("user", "assistant", "tool"):
+                continue
+            content = message.get("content")
+            if isinstance(content, str):
+                parts.append(content)
+            elif isinstance(content, list):
+                for item in content:
+                    if isinstance(item, dict) and item.get("type") == "text":
+                        parts.append(str(item.get("text") or ""))
+                    elif isinstance(item, dict) and item.get("type") == "image_url":
+                        groups.add("gui")
+            for call in message.get("tool_calls") or []:
+                fn = (call.get("function") or {}).get("name")
+                if fn:
+                    used_tools.add(str(fn))
+            if role == "tool" and message.get("name"):
+                used_tools.add(str(message["name"]))
+
+        for name in used_tools:
+            group = self._group_for_tool_name(name)
+            if group is not None:
+                groups.add(group)
+
+        text = "\n".join(parts)
+        for group, pattern in self._GROUP_PATTERNS:
+            if pattern.search(text):
+                groups.add(group)
+        if text:
+            tokens = set(re.findall(r"[a-z0-9_]+", text.lower()))
+            for tool_name, group in self._optional_tool_map().items():
+                if group not in groups and tool_name in tokens:
+                    groups.add(group)
+        return groups
+
+    def _tools_for_step(
+        self,
+        conversation: list[dict[str, Any]],
+        *,
+        extra_groups: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        return self.registry.openai_tools(
+            groups=self._select_tool_groups(conversation, extra_groups=extra_groups)
+        )
 
     # ── Conversation preparation ────────────────────────────────────────
 
@@ -274,12 +473,15 @@ class AgentOrchestrator:
         self,
         conversation: list[dict[str, Any]],
         state: dict[str, Any],
+        *,
+        unlocked_groups: set[str] | None = None,
     ) -> AsyncIterator[AgentEvent]:
-        tools = self.registry.openai_tools()
+        tools = self._tools_for_step(conversation, extra_groups=unlocked_groups)
         max_tokens = max(1, int(getattr(self.settings, "agent_max_tokens", 4096)))
         retrying = False
 
         while True:
+            state["_round_trips"] = int(state.get("_round_trips", 0)) + 1
             # Buffer tool-call events until the step ends: if the model ran
             # out of tokens in the middle of a JSON argument string, the
             # parsed call is broken and must be re-generated, not executed.
@@ -413,27 +615,68 @@ class AgentOrchestrator:
 
     # ── Main loop ───────────────────────────────────────────────────────
 
+    @staticmethod
+    def _screen_message_kind(message: dict[str, Any]) -> str | None:
+        if message.get("role") != "user":
+            return None
+        content = message.get("content")
+        if isinstance(content, list) and content:
+            first = content[0]
+            if isinstance(first, dict) and first.get("type") == "text":
+                text = str(first.get("text") or "")
+                if text in ("[live screen keyframe]", "[screen after action]"):
+                    return "image"
+        elif isinstance(content, str) and content.startswith("[screen after action — OCR]"):
+            return "ocr"
+        return None
+
+    @classmethod
+    def _prune_screen_frames(
+        cls, conversation: list[dict[str, Any]], *, keep: int = 1
+    ) -> None:
+        """Keep only the latest ``keep`` screen frames/OCR snapshots in context."""
+        kept_img = 0
+        kept_ocr = 0
+        drop_indices: set[int] = set()
+        for idx in range(len(conversation) - 1, -1, -1):
+            kind = cls._screen_message_kind(conversation[idx])
+            if kind == "image":
+                if kept_img < keep:
+                    kept_img += 1
+                else:
+                    drop_indices.add(idx)
+            elif kind == "ocr":
+                if kept_ocr < keep:
+                    kept_ocr += 1
+                else:
+                    drop_indices.add(idx)
+        if drop_indices:
+            conversation[:] = [
+                msg for idx, msg in enumerate(conversation) if idx not in drop_indices
+            ]
+
     async def _attach_live_screen(self, conversation: list[dict[str, Any]]) -> None:
-        """Add fresh keyframes before a model step when vision is available."""
+        """Add at most one fresh keyframe before a model step when vision is active."""
         watcher = getattr(self, "screen_watcher", None)
         if watcher is None or not watcher.active or not getattr(self, "vision", True):
             return
-        frames = await watcher.latest(2)
+        frames = await watcher.latest(1)
         fresh = [frame for frame in frames if frame.captured > self._last_frame_captured]
         if not fresh:
             return
         self._last_frame_captured = fresh[0].captured
-        parts: list[dict[str, Any]] = [{"type": "text", "text": "[live screen keyframe]"}]
-        parts.extend(
-            {"type": "image_url", "image_url": {"url": frame.data_uri()}}
-            for frame in fresh
-        )
+        parts: list[dict[str, Any]] = [
+            {"type": "text", "text": "[live screen keyframe]"},
+            {"type": "image_url", "image_url": {"url": fresh[0].data_uri()}},
+        ]
         conversation.append({"role": "user", "content": parts})
+        self._prune_screen_frames(conversation, keep=1)
 
     def _attach_tool_frame(
         self, conversation: list[dict[str, Any]], messages: list[dict[str, Any]]
     ) -> None:
         """Forward the post-action frame/OCR attached by the tool registry."""
+        attached = False
         for message in messages:
             image = (message.get("metadata") or {}).get("screen_frame")
             if image:
@@ -446,11 +689,15 @@ class AgentOrchestrator:
                         ],
                     }
                 )
+                attached = True
             text = (message.get("metadata") or {}).get("screen_ocr")
             if text:
                 conversation.append(
                     {"role": "user", "content": f"[screen after action — OCR]\n{text[:2000]}"}
                 )
+                attached = True
+        if attached:
+            self._prune_screen_frames(conversation, keep=1)
 
     async def run(
         self,
@@ -459,8 +706,10 @@ class AgentOrchestrator:
         conversation = self._prepare(messages)
         step = 0
         empty_retries = 0
+        group_retries = 0
         completion_retries = 0
         verification_retries = 0
+        unlocked_groups: set[str] = set()
         unresolved: list[dict[str, Any]] = []
         last_mutation_step = 0
         last_verification_step = 0
@@ -484,6 +733,7 @@ class AgentOrchestrator:
         finish_label = "complete"
         turn_gen_tokens = 0
         turn_gen_ms = 0.0
+        round_trips = 0
 
         # Latency audit helper: one record per turn, whatever the exit path.
         def log_turn(outcome: str) -> None:
@@ -491,18 +741,19 @@ class AgentOrchestrator:
             ttft_ms = (
                 round((first_token_at - turn_started) * 1000, 1) if first_token_at else None
             )
-            runlog.log(
-                {
-                    "type": "turn",
-                    "outcome": outcome,
-                    "steps": step,
-                    "total_ms": total_ms,
-                    "ttft_ms": ttft_ms,
-                    "tool_ms": round(tool_ms, 1),
-                    "tool_calls": tool_count,
-                    "stop_reason": stop_reason,
-                }
-            )
+            record: dict[str, Any] = {
+                "type": "turn",
+                "outcome": outcome,
+                "steps": step,
+                "total_ms": total_ms,
+                "ttft_ms": ttft_ms,
+                "tool_ms": round(tool_ms, 1),
+                "tool_calls": tool_count,
+                "stop_reason": stop_reason,
+            }
+            if runlog.timing_enabled():
+                record.update({"run_id": self.task_id, "round_trips": round_trips})
+            runlog.log(record)
 
         def has_budget(current: int) -> bool:
             return self.max_steps == 0 or current < self.max_steps
@@ -511,11 +762,20 @@ class AgentOrchestrator:
             step += 1
             yield AgentEvent("step_start", {"step": step, "max_steps": self.max_steps})
             await self._attach_live_screen(conversation)
+            step_groups = self._select_tool_groups(
+                conversation, extra_groups=unlocked_groups
+            )
 
             # Compact before the call when the window is getting full.
             if self.compactor is not None:
                 try:
-                    extra = len(json.dumps(self.registry.openai_tools()))
+                    extra = len(
+                        json.dumps(
+                            self._tools_for_step(
+                                conversation, extra_groups=unlocked_groups
+                            )
+                        )
+                    )
                     if self.compactor.should_compact(conversation, extra_chars=extra):
                         result = await self.compactor.compact(conversation, reason="auto")
                         if result is not None:
@@ -541,12 +801,15 @@ class AgentOrchestrator:
                 "finish_reason": "",
                 "gen_tokens_total": turn_gen_tokens,
                 "gen_ms_total": turn_gen_ms,
+                "_round_trips": 0,
             }
 
             overflow_retry = False
             while True:
                 try:
-                    async for event in self._stream_step(conversation, state):
+                    async for event in self._stream_step(
+                        conversation, state, unlocked_groups=unlocked_groups
+                    ):
                         if event.type in ("text", "reasoning") and first_token_at is None:
                             first_token_at = time.monotonic()
                         yield event
@@ -609,6 +872,7 @@ class AgentOrchestrator:
             # whole turn, not just the last provider call.
             turn_gen_tokens = state["gen_tokens_total"]
             turn_gen_ms = state["gen_ms_total"]
+            round_trips += int(state.get("_round_trips", 0))
 
             if state["finish_reason"] == "length" and not state["tool_calls"] and not state.get("continued"):
                 partial = "".join(state["text"]).strip()
@@ -646,6 +910,26 @@ class AgentOrchestrator:
                             ),
                         }
                     )
+                    continue
+
+                requested_groups = self._detect_requested_groups(
+                    text, reasoning, step_groups, step=step
+                )
+                if requested_groups and group_retries < 2 and has_budget(step):
+                    group_retries += 1
+                    unlocked_groups.update(requested_groups)
+                    if text.strip():
+                        conversation.append({"role": "assistant", "content": text})
+                    conversation.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Unlocked tool groups: {', '.join(sorted(requested_groups))}. "
+                                "Continue and call the appropriate tool."
+                            ),
+                        }
+                    )
+                    yield AgentEvent("tool_group_unlocked", sorted(requested_groups))
                     continue
 
                 needs_correction = bool(unresolved) and (
@@ -781,7 +1065,11 @@ class AgentOrchestrator:
                 if isinstance(exec_ms, (int, float)):
                     tool_ms += float(exec_ms)
                     tool_count += 1
-                self._track_failure(unresolved, call, result)
+                call_group = self._group_for_tool_name(call.name)
+                if call_group and call_group not in step_groups:
+                    unlocked_groups.add(call_group)
+                if not result.metadata.get("group_unlocked"):
+                    self._track_failure(unresolved, call, result)
                 if call.name == "web_search":
                     empty_search_streak = (
                         empty_search_streak + 1
@@ -1175,6 +1463,13 @@ class AgentOrchestrator:
             if call.error:
                 return index, call, ToolResult.failure(call.error)
             if spec is None:
+                group = self._group_for_tool_name(call.name)
+                if group is not None:
+                    unlocked = ToolResult.failure(
+                        f"Tool '{call.name}' is not enabled yet; unlocked '{group}' tools for the next step."
+                    )
+                    unlocked.metadata["group_unlocked"] = group
+                    return index, call, unlocked
                 available = ", ".join(sorted(self.registry.names()))
                 return index, call, ToolResult.failure(
                     f"Unknown tool '{call.name}'. Available tools: {available}"
@@ -1226,6 +1521,7 @@ class AgentOrchestrator:
             runlog.log(
                 {
                     "type": "tool",
+                    "run_id": self.task_id,
                     "name": call.name,
                     "step": step,
                     "ok": result.ok,

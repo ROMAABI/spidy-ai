@@ -327,6 +327,7 @@ class MCPManager:
                     handler=handler,
                     permission="mcp",
                     max_output_chars=40_000,
+                    group="mcp",
                 )
             )
 

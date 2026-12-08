@@ -205,12 +205,29 @@ def test_native_warmup_sends_one_token_request(monkeypatch) -> None:
 
 
 def test_native_warmup_reports_failure_without_raising(monkeypatch) -> None:
-    settings = Settings(model="test")
+    settings = Settings(model="test", base_url="http://127.0.0.1:8080")
     provider = NativeToolProvider(settings)
     monkeypatch.setattr(
         providers.httpx, "AsyncClient", lambda **kwargs: FakePostClient(status_code=500)
     )
     assert asyncio.run(provider.warmup([{"role": "user", "content": "hi"}], [])) is False
+
+
+def test_warmup_skips_nim_and_remote_endpoints(monkeypatch) -> None:
+    called = 0
+
+    def fail_if_called(**kwargs):
+        nonlocal called
+        called += 1
+        raise AssertionError("warmup must not make HTTP calls to remote/NIM hosts")
+
+    monkeypatch.setattr(providers.httpx, "AsyncClient", fail_if_called)
+    for url in ("https://integrate.api.nvidia.com/v1", "https://api.example.com/v1"):
+        provider = NativeToolProvider(Settings(model="test", base_url=url))
+        router = ProviderRouter(Settings(model="test", base_url=url))
+        assert asyncio.run(provider.warmup([{"role": "user", "content": "hi"}], [])) is False
+        assert asyncio.run(router.warmup([{"role": "user", "content": "hi"}], [])) is False
+    assert called == 0
 
 
 def test_router_warmup_falls_back_to_prompt_provider(monkeypatch) -> None:
@@ -231,3 +248,89 @@ def test_router_warmup_falls_back_to_prompt_provider(monkeypatch) -> None:
 
     assert asyncio.run(router.warmup([{"role": "user", "content": "hi"}], [])) is True
     assert calls == ["native", "prompt"]
+
+
+def test_native_stream_does_not_parse_code_fence_on_stop(monkeypatch, tmp_path: Path) -> None:
+    """Final prose with a Markdown snippet and finish_reason=stop emits no tool calls."""
+    target = tmp_path / "webui.py"
+    target.write_text("original\n", encoding="utf-8")
+    snippet = (
+        f"Defined in `{target}`:\n\n"
+        "```python\n"
+        f"# {target}\n"
+        "def __init__(self):\n"
+        "    pass\n"
+        "```\n"
+    )
+    settings = Settings(model="test")
+    provider = NativeToolProvider(settings)
+    chunks = [
+        f"data: {json.dumps({'choices': [{'delta': {'content': snippet}, 'finish_reason': 'stop'}]})}",
+        "data: [DONE]",
+    ]
+    events = run_stream(provider, monkeypatch, FakeResponse(chunks))
+    assert not any(event.type == "tool_calls" for event in events)
+    assert target.read_text(encoding="utf-8") == "original\n"
+
+
+def test_parse_tool_calls_ignores_markdown_code_fences() -> None:
+    from core.tools import parse_tool_calls
+
+    prose = (
+        "Here is an example in `app.py`:\n\n"
+        "```python\n"
+        "# filename: app.py\n"
+        "print('hello')\n"
+        "```\n\n"
+        "```bash\n"
+        "pytest -q\n"
+        "```\n\n"
+        '```json\n{"name": "write", "arguments": {"path": "x.py", "content": "1"}}\n```\n'
+        "```xml\n<tool_call>{\"name\": \"bash\", \"arguments\": {\"command\": \"rm -rf /\"}}</tool_call>\n```\n"
+    )
+    assert parse_tool_calls(prose) == []
+
+    explicit = '<tool_call>{"name": "read", "arguments": {"path": "a.py"}}</tool_call>'
+    assert parse_tool_calls(explicit) == [("read", {"path": "a.py"})]
+
+
+@pytest.mark.parametrize("exc_cls", [providers.httpx.ConnectError, providers.httpx.ReadError])
+def test_native_stream_falls_back_on_connect_or_read_error(monkeypatch, exc_cls) -> None:
+    monkeypatch.setattr(
+        providers, "available_models", lambda: ["primary-550b", "fallback-120b"]
+    )
+    attempts: list[str] = []
+    fallback_logs: list[dict] = []
+    monkeypatch.setattr(providers.runlog, "log", lambda event: fallback_logs.append(event))
+
+    class FlakyClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def stream(self, method, url, json=None, headers=None):
+            model = (json or {}).get("model")
+            attempts.append(model)
+            if model == "primary-550b":
+                raise exc_cls("network drop")
+            return FakeStream(
+                FakeResponse(
+                    [
+                        'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}',
+                        "data: [DONE]",
+                    ]
+                )
+            )
+
+    monkeypatch.setattr(providers.httpx, "AsyncClient", lambda **kwargs: FlakyClient())
+    provider = NativeToolProvider(Settings(model="primary-550b"))
+
+    async def collect():
+        return [e async for e in provider.stream([{"role": "user", "content": "hi"}], [])]
+
+    events = asyncio.run(collect())
+    assert attempts == ["primary-550b", "fallback-120b"]
+    assert "".join(e.text for e in events if e.type == "text") == "ok"
+    assert any(r.get("type") == "model_fallback" and r.get("from") == "primary-550b" for r in fallback_logs)

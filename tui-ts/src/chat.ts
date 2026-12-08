@@ -874,6 +874,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     context?: string
     sources?: Array<{ title: string; domain: string; date?: string }>
     memoryFallback?: boolean
+    checked?: boolean
   }> {
     const mark = (search: SearchState | undefined) =>
       patchMessage(sessionId, assistantId, (message) => ({ ...message, search }))
@@ -881,7 +882,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     // Greetings/chit-chat never search (same gate as the classic TUI).
     if (SMALLTALK_RE.test(raw.trim())) {
       mark(undefined)
-      return {}
+      return { checked: true }
     }
 
     // Phase 1: judge + rewrite + SearXNG search (fast, no page fetches).
@@ -892,9 +893,18 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     mark({ status: "searching" })
     try {
       const prep = await client.researchPrepare(raw.trim(), history, false)
+      if (prep.timeout_stage) {
+        setNotice(prep.timeout_message ?? "search skipped (timeout)")
+      }
       if (!prep.search) {
-        mark(undefined)
-        return {}
+        if (prep.timed_out) {
+          const msg = prep.message ?? "search skipped (timeout)"
+          setNotice(msg)
+          mark({ status: "failed", query: prep.rewritten ?? prep.query, error: msg })
+        } else {
+          mark(undefined)
+        }
+        return { checked: true }
       }
       const label = prep.rewritten ?? prep.query ?? raw.trim()
       if (!prep.results?.length) {
@@ -903,7 +913,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
           query: label,
           error: prep.entity ? `Couldn't find reliable results for ${prep.entity}` : (prep.detail ?? "no results"),
         })
-        return { memoryFallback: true }
+        return { memoryFallback: true, checked: true }
       }
 
       const sources = prep.results.map((result) => ({
@@ -915,6 +925,9 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
       // Phase 2: read the top pages (server fetches them in parallel).
       mark({ status: "reading", query: label, count: sources.length, sources })
       const read = await client.researchRead(prep.query ?? raw.trim(), prep.results)
+      if (read.timeout_stage) {
+        setNotice(read.timeout_message ?? "search skipped (timeout)")
+      }
       const used = (read.results ?? []).filter((result) => result.excerpt)
       const dated = used.map((result) => ({
         title: result.title ?? "",
@@ -923,7 +936,10 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
       }))
       if (read.ok && read.context && dated.length) {
         mark({ status: "ok", query: label, count: dated.length, sources: dated })
-        return { context: read.context, sources: dated }
+        return { context: read.context, sources: dated, checked: true }
+      }
+      if (read.timed_out) {
+        setNotice(read.error ?? "search skipped (timeout)")
       }
       mark({
         status: "failed",
@@ -931,7 +947,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
         error: read.error ?? "no page text could be fetched",
         sources,
       })
-      return { memoryFallback: true }
+      return { memoryFallback: true, checked: true }
     } catch (error) {
       mark({ status: "failed", error: error instanceof Error ? error.message : String(error) })
       return { memoryFallback: true }
@@ -1033,12 +1049,16 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
     let memoryFallback = false
 
     let context: string | undefined
+    let searchChecked = false
     // Web research rides into the agent run as extra system context, so tool
     // work still happens but facts come from the fresh results.
     if (websearch() && !SMALLTALK_RE.test(raw.trim())) {
       const prep = await prepareSearch(sessionId, assistantId, raw.trim())
       context = prep.context
       memoryFallback = prep.memoryFallback === true
+      searchChecked = prep.checked === true
+    } else {
+      searchChecked = true
     }
 
     const update = (patch: (message: Message) => Message) =>
@@ -1058,6 +1078,15 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
               case "screen_state": {
                 const content = event.content as { active?: boolean; recording?: boolean } | undefined
                 setScreenState(content?.recording ? "rec" : content?.active ? "live" : "off")
+                break
+              }
+              case "search_skipped": {
+                const msg = event.message || "search skipped (timeout)"
+                setNotice(msg)
+                update((message) => ({
+                  ...message,
+                  search: { status: "failed", query: message.search?.query, error: msg },
+                }))
                 break
               }
               case "text_replace": {
@@ -1196,6 +1225,7 @@ export function createChat(client: SpidyClient, prefs?: Prefs) {
         atts,
         sampling,
         systemPrompt,
+        searchChecked,
       )
 
       const elapsed = (performance.now() - startedAt) / 1000

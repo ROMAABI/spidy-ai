@@ -28,8 +28,10 @@ class ToolRegistry:
         for alias in spec.aliases:
             self._aliases[alias] = spec.name
 
-    def register_all(self, specs: list[ToolSpec]) -> None:
+    def register_all(self, specs: list[ToolSpec], *, group: str | None = None) -> None:
         for spec in specs:
+            if group is not None:
+                spec.group = group
             self.register(spec)
 
     def get(self, name: str) -> ToolSpec | None:
@@ -42,8 +44,19 @@ class ToolRegistry:
     def specs(self) -> list[ToolSpec]:
         return list(self._tools.values())
 
-    def openai_tools(self, compact: bool = True) -> list[dict[str, Any]]:
-        return [spec.openai_schema(compact=compact) for spec in self._tools.values()]
+    def openai_tools(
+        self,
+        compact: bool = True,
+        *,
+        groups: set[str] | frozenset[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        if groups is None:
+            return [spec.openai_schema(compact=compact) for spec in self._tools.values()]
+        return [
+            spec.openai_schema(compact=compact)
+            for spec in self._tools.values()
+            if spec.group in groups
+        ]
 
     def prompt_catalog(self) -> str:
         """Human-readable catalog used by the prompt-based fallback."""

@@ -1,9 +1,27 @@
 from __future__ import annotations
 
+import asyncio
 import re
+from contextvars import ContextVar
 from datetime import datetime
 
 from core.client import LlamaClient
+from utils import runlog
+
+_JUDGE_TIMEOUT = 5.0
+_LAST_JUDGE_TIMEOUT: ContextVar[bool] = ContextVar("spidy_judge_timeout", default=False)
+
+
+def reset_judge_timeout() -> None:
+    """Clear the per-task search-judge timeout marker before starting a check."""
+    _LAST_JUDGE_TIMEOUT.set(False)
+
+
+def take_judge_timeout() -> bool:
+    """Return True if the latest decide_search call failed open due to timeout."""
+    timed = _LAST_JUDGE_TIMEOUT.get()
+    _LAST_JUDGE_TIMEOUT.set(False)
+    return timed
 
 _CURRENT_YEAR = datetime.now().year
 
@@ -137,21 +155,66 @@ def _judge_prompt(question: str) -> str:
 
 async def decide_search(question: str, client: LlamaClient) -> tuple[bool, list[str]]:
     """Return (needs_web_search, candidate_queries_in_priority_order)."""
-    heuristic = _has_realtime_signal(question) or bool(_KNOW_RE.search(question))
+    import time
+
+    _LAST_JUDGE_TIMEOUT.set(False)
+    started = time.monotonic()
+    heuristic = _has_realtime_signal(question)
     office_q = _office_query(question)
 
-    # Fresh questions ("latest/current/newest…") and office-holder questions
-    # skip the LLM judge entirely — a search round-trip is worth more than a
-    # polished query, and the heuristic is exactly what the judge would say.
+    # Only explicit realtime/pricing/office-holder signals skip the judge;
+    # general "what is / who is / explain" questions go through the cheap judge first.
     if heuristic or office_q:
+        if runlog.timing_enabled():
+            runlog.log(
+                {
+                    "type": "search_judge",
+                    "mode": "heuristic",
+                    "needs": True,
+                    "ms": round((time.monotonic() - started) * 1000, 1),
+                }
+            )
         return True, [office_q, question] if office_q else [question]
 
     try:
-        raw = await client.complete(
-            _judge_prompt(question), n_predict=16, temperature=0.0
+        raw = await asyncio.wait_for(
+            client.complete(_judge_prompt(question), n_predict=16, temperature=0.0),
+            timeout=_JUDGE_TIMEOUT,
         )
+    except asyncio.TimeoutError:
+        _LAST_JUDGE_TIMEOUT.set(True)
+        runlog.log(
+            {
+                "type": "search_skipped",
+                "stage": "judge",
+                "reason": "timeout",
+                "timeout_s": _JUDGE_TIMEOUT,
+                "ms": round((time.monotonic() - started) * 1000, 1),
+            }
+        )
+        if runlog.timing_enabled():
+            runlog.log(
+                {
+                    "type": "search_judge",
+                    "mode": "llm_timeout",
+                    "needs": False,
+                    "ms": round((time.monotonic() - started) * 1000, 1),
+                }
+            )
+        # Fail open to no-search instead of blocking the turn.
+        return False, []
     except Exception:
-        return heuristic, [question] if heuristic else []
+        if runlog.timing_enabled():
+            runlog.log(
+                {
+                    "type": "search_judge",
+                    "mode": "llm_error",
+                    "needs": False,
+                    "ms": round((time.monotonic() - started) * 1000, 1),
+                }
+            )
+        # Fail open to no-search instead of blocking the turn.
+        return False, []
     lines = [line.strip() for line in raw.splitlines() if line.strip()]
     first = lines[0].upper() if lines else ""
     if first and first.split()[0].startswith("Y"):
@@ -162,6 +225,15 @@ async def decide_search(question: str, client: LlamaClient) -> tuple[bool, list[
         wants = heuristic
     if office_q:
         wants = True
+    if runlog.timing_enabled():
+        runlog.log(
+            {
+                "type": "search_judge",
+                "mode": "llm",
+                "needs": wants,
+                "ms": round((time.monotonic() - started) * 1000, 1),
+            }
+        )
     if not wants:
         return False, []
     query = ""

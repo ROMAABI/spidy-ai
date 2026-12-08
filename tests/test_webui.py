@@ -665,6 +665,47 @@ def test_agent_stream_forces_fresh_context_for_vague_price(
         assert "### Web search results" in seen_kwargs[0]["extra_context"]
 
 
+def test_agent_stream_skips_duplicate_decide_search_when_checked(
+    web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, base, _store = web
+    import core.agent_service as agent_service
+    from core.agent import AgentEvent
+
+    seen_kwargs: list[dict] = []
+
+    class RecordingOrchestrator:
+        def __init__(self, **kwargs) -> None:  # type: ignore[no-untyped-def]
+            seen_kwargs.append(kwargs)
+
+        async def run(self, messages):  # type: ignore[no-untyped-def]
+            yield AgentEvent("complete", "ok")
+
+    monkeypatch.setattr(agent_service, "AgentOrchestrator", RecordingOrchestrator)
+    called = 0
+
+    async def boom_decide(*_a, **_k):
+        nonlocal called
+        called += 1
+        return True, ["should not run"]
+
+    monkeypatch.setattr("core.orchestrator.decide_search", boom_decide)
+
+    with _paired_client(base, server) as client:
+        session_id = client.post("/api/sessions").json()["id"]
+        response = client.post(
+            "/api/agent",
+            json={
+                "session_id": session_id,
+                "message": "Read pyproject.toml",
+                "search_checked": True,
+            },
+        )
+        assert response.status_code == 200
+        assert called == 0
+        assert seen_kwargs[0]["extra_context"] == ""
+
+
 def test_tts_endpoint_returns_audio(web, monkeypatch: pytest.MonkeyPatch) -> None:
     server, base, _store = web
     import core.tts as tts_module
@@ -725,3 +766,122 @@ def test_agent_stream_uses_fast_command_without_model(
             body = "".join(response.iter_lines())
             assert "Done instantly" in body
             assert '"type": "run"' not in body
+
+
+def test_research_prepare_uses_fast_model_when_configured(
+    web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, base, _store = web
+    monkeypatch.setattr(server.settings, "model", "big-550b")
+    monkeypatch.setattr(server.settings, "fast_model", "small-fast")
+    seen_models: list[str] = []
+
+    async def fake_decide(_msg: str, client) -> tuple[bool, list[str]]:
+        seen_models.append(client.settings.model)
+        return True, ["query one"]
+
+    async def fake_rewrite(q: str, _hist, client, _region: str) -> str:
+        seen_models.append(client.settings.model)
+        return q
+
+    async def fake_search(*_a, **_kw) -> list[dict[str, str]]:
+        return [{"title": "Hit", "url": "https://example.com", "snippet": "ok"}]
+
+    monkeypatch.setattr("core.orchestrator.decide_search", fake_decide)
+    monkeypatch.setattr("core.research.rewrite_query", fake_rewrite)
+    monkeypatch.setattr("core.research.web_search", fake_search)
+
+    with _paired_client(base, server) as client:
+        response = client.post(
+            "/api/research/prepare",
+            json={"message": "latest kernel release"},
+        )
+        assert response.status_code == 200
+        assert response.json()["search"] is True
+    assert seen_models == ["small-fast", "small-fast"]
+
+
+def test_research_timeout_logs_always_and_emits_tui_event(
+    web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from utils import runlog
+    import core.orchestrator as orch
+    import core.research as research
+
+    server, base, _store = web
+    monkeypatch.delenv("SPIDY_TIMING", raising=False)
+    logged: list[dict] = []
+    monkeypatch.setattr(runlog, "log", lambda rec: logged.append(dict(rec)))
+
+    # 1. Judge timeout in /api/research/prepare
+    monkeypatch.setattr(orch, "_JUDGE_TIMEOUT", 0.01)
+    class SlowClient:
+        def __init__(self, *_a, **_kw) -> None:
+            pass
+        async def complete(self, *_a, **_kw):
+            await asyncio.sleep(0.2)
+            return "YES"
+
+    monkeypatch.setattr(webui, "LlamaClient", SlowClient)
+    with _paired_client(base, server) as client:
+        prep = client.post(
+            "/api/research/prepare",
+            json={"message": "Who is Ada Lovelace?"},
+        )
+        assert prep.status_code == 200
+        data = prep.json()
+        assert data["search"] is False
+        assert data["timed_out"] is True
+        assert data["stage"] == "judge"
+        assert data["message"] == "search skipped (timeout)"
+
+    # 2. Deep-read timeout in /api/research/read
+    monkeypatch.setattr(research, "_DEEP_READ_TIMEOUT", 0.01)
+    async def slow_enrich(*_a, **_kw):
+        await asyncio.sleep(0.2)
+        return []
+    monkeypatch.setattr(research, "_enrich", slow_enrich)
+    with _paired_client(base, server) as client:
+        read = client.post(
+            "/api/research/read",
+            json={
+                "query": "test",
+                "results": [{"title": "Hit", "url": "https://example.com"}],
+            },
+        )
+        assert read.status_code == 200
+        rdata = read.json()
+        assert rdata["ok"] is False
+        assert rdata["timed_out"] is True
+        assert rdata["error"] == "search skipped (timeout)"
+
+    # 3. In-run agent search timeout emits search_skipped SSE event
+    import core.agent_service as agent_service
+    from core.agent import AgentEvent
+
+    class RecordingOrchestrator:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def run(self, _messages):
+            yield AgentEvent("complete", "Answered cleanly.")
+
+    monkeypatch.setattr(agent_service, "AgentOrchestrator", RecordingOrchestrator)
+    monkeypatch.setattr("core.client.LlamaClient", SlowClient)
+
+    with _paired_client(base, server) as client:
+        sid = client.post("/api/sessions").json()["id"]
+        with client.stream(
+            "POST",
+            "/api/agent",
+            json={"session_id": sid, "message": "What is TCP?"},
+        ) as resp:
+            body = "".join(resp.iter_lines())
+            assert '"type": "search_skipped"' in body
+            assert "search skipped (timeout)" in body
+
+    assert any(
+        r.get("type") == "search_skipped" and r.get("reason") == "timeout"
+        for r in logged
+    )

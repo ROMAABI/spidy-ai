@@ -339,6 +339,7 @@ class AgentRuntime:
         context: str = "",
         attachments: list[dict[str, Any]] | None = None,
         sampling: dict[str, float] | None = None,
+        search_checked: bool = False,
     ) -> AgentRun:
         """Persist the user turn and launch an agent run; drain ``run.events``."""
         if message.strip():
@@ -356,10 +357,18 @@ class AgentRuntime:
         )
         with self._lock:
             self._runs[run.run_id] = run
-        run.future = self._submit(self._execute(run, context))
+        run.future = self._submit(
+            self._execute(run, context, search_checked=search_checked)
+        )
         return run
 
-    async def _execute(self, run: AgentRun, context: str = "") -> None:
+    async def _execute(
+        self,
+        run: AgentRun,
+        context: str = "",
+        *,
+        search_checked: bool = False,
+    ) -> None:
         token = _CURRENT_RUN.set(run)
         entered = time.monotonic()
         runlog.log(
@@ -386,11 +395,12 @@ class AgentRuntime:
             # Fresh facts must come from the web, never from frozen model memory.
             # The TS client usually supplies this context; force it server-side
             # too so CLI/API callers and skipped research phases get the same data.
-            if "Web search results" not in context:
+            if not search_checked and "Web search results" not in context:
                 from core.client import LlamaClient
-                from core.orchestrator import decide_search
-                from core.research import rewrite_query, search_context
+                from core.orchestrator import decide_search, reset_judge_timeout, take_judge_timeout
+                from core.research import reset_timeout_stage, rewrite_query, search_context, take_timeout_stage
 
+                search_started = time.monotonic()
                 latest_user = next(
                     (
                         str(item.get("content") or "")
@@ -401,12 +411,21 @@ class AgentRuntime:
                 )
                 if latest_user.strip():
                     try:
-                        needs, queries = await decide_search(
-                            latest_user, LlamaClient(self.settings)
-                        )
+                        reset_judge_timeout()
+                        reset_timeout_stage()
+                        fast_client = LlamaClient(self.settings.with_fast_model())
+                        needs, queries = await decide_search(latest_user, fast_client)
+                        if not needs and take_judge_timeout():
+                            run.emit(
+                                {
+                                    "type": "search_skipped",
+                                    "stage": "judge",
+                                    "reason": "timeout",
+                                    "message": "search skipped (timeout)",
+                                }
+                            )
                         if needs:
                             run.emit({"type": "stage", "stage": "searching"})
-                            client = LlamaClient(self.settings)
                             history = [
                                 str(item.get("content") or "")[:500]
                                 for item in messages
@@ -415,23 +434,79 @@ class AgentRuntime:
                             rewritten = await rewrite_query(
                                 queries[0] if queries else latest_user,
                                 history,
-                                client,
+                                fast_client,
                                 self.settings.search_region,
                             )
+                            if take_timeout_stage() == "rewrite":
+                                run.emit(
+                                    {
+                                        "type": "search_skipped",
+                                        "stage": "rewrite",
+                                        "reason": "timeout",
+                                        "message": "search skipped (timeout)",
+                                    }
+                                )
                             candidates = [rewritten] + [
                                 query
                                 for query in queries + [latest_user]
                                 if query != rewritten
                             ]
+                            from core.research import _DEEP_READ_TIMEOUT, _SEARCH_TIMEOUT
+
                             fresh = ""
-                            for query in candidates:
-                                fresh = await search_context(
-                                    query,
-                                    searxng_url=self.settings.searxng_url,
-                                    deep_read=self.settings.searxng_deep_read,
+                            budget = _SEARCH_TIMEOUT + (
+                                _DEEP_READ_TIMEOUT
+                                if self.settings.searxng_deep_read
+                                else 0.0
+                            )
+
+                            async def _search_first() -> str:
+                                for query in candidates:
+                                    hit = await search_context(
+                                        query,
+                                        searxng_url=self.settings.searxng_url,
+                                        deep_read=self.settings.searxng_deep_read,
+                                    )
+                                    if hit:
+                                        return hit
+                                return ""
+
+                            try:
+                                fresh = await asyncio.wait_for(
+                                    _search_first(),
+                                    timeout=budget,
                                 )
-                                if fresh:
-                                    break
+                            except asyncio.TimeoutError:
+                                fresh = ""
+                                runlog.log(
+                                    {
+                                        "type": "search_skipped",
+                                        "stage": "search",
+                                        "reason": "timeout",
+                                        "timeout_s": budget,
+                                        "run_id": run.run_id,
+                                        "query": rewritten,
+                                    }
+                                )
+                                run.emit(
+                                    {
+                                        "type": "search_skipped",
+                                        "stage": "search",
+                                        "reason": "timeout",
+                                        "message": "search skipped (timeout)",
+                                    }
+                                )
+                            else:
+                                inner_stage = take_timeout_stage()
+                                if inner_stage:
+                                    run.emit(
+                                        {
+                                            "type": "search_skipped",
+                                            "stage": inner_stage,
+                                            "reason": "timeout",
+                                            "message": "search skipped (timeout)",
+                                        }
+                                    )
                             if fresh:
                                 context = f"{context}\n\n{fresh}".strip()
                                 run.emit({"type": "stage", "stage": "reading"})
@@ -451,6 +526,15 @@ class AgentRuntime:
                                 "error": f"{type(exc).__name__}: {exc}",
                             }
                         )
+                if runlog.timing_enabled():
+                    runlog.log(
+                        {
+                            "type": "stage",
+                            "stage": "in_run_search",
+                            "ms": round((time.monotonic() - search_started) * 1000, 1),
+                            "run_id": run.run_id,
+                        }
+                    )
 
             orchestrator = AgentOrchestrator(
                 client=None,
@@ -502,10 +586,15 @@ class AgentRuntime:
                     }
                 )
                 return
-            # Prime the model's prompt cache with the (large) agent prefix so
-            # the first streaming step doesn't re-prefill it from scratch.
+            # Prime the local llama-server prompt cache; skip NIM/remote APIs.
+            from core.nim import is_local_endpoint
+
             warmup = getattr(orchestrator, "warmup", None)
-            if getattr(self.settings, "agent_warmup", True) and callable(warmup):
+            if (
+                getattr(self.settings, "agent_warmup", True)
+                and is_local_endpoint(self.settings.base_url)
+                and callable(warmup)
+            ):
                 warmup_start = time.monotonic()
                 try:
                     await warmup()
@@ -536,10 +625,13 @@ class AgentRuntime:
                 self._cancel(run)
 
             deadline_task = asyncio.create_task(_task_deadline())
+            first_visible_at: float | None = None
             try:
                 async for event in orchestrator.run(messages):
                     if run.aborted:
                         break
+                    if first_visible_at is None and event.type in ("text", "reasoning", "tool_start"):
+                        first_visible_at = time.monotonic()
                     run.emit(
                         {
                             "type": event.type,
@@ -550,6 +642,19 @@ class AgentRuntime:
                     )
             finally:
                 deadline_task.cancel()
+                if runlog.timing_enabled():
+                    runlog.log(
+                        {
+                            "type": "turn_wall",
+                            "run_id": run.run_id,
+                            "wall_total_ms": round((time.monotonic() - run.created) * 1000, 1),
+                            "wall_first_event_ms": (
+                                round((first_visible_at - run.created) * 1000, 1)
+                                if first_visible_at
+                                else None
+                            ),
+                        }
+                    )
             if run.aborted:
                 run.emit({"type": "aborted", "run_id": run.run_id})
         except asyncio.CancelledError:

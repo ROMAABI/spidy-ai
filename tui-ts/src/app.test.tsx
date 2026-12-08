@@ -229,6 +229,15 @@ function startMock(
       if (path === "/api/research/prepare" && request.method === "POST") {
         const body = (await request.json()) as { message: string; deep_read?: boolean }
         prepareCalls.push(body.message)
+        if (/timeout-prep/i.test(body.message)) {
+          return Response.json({
+            search: false,
+            timed_out: true,
+            stage: "judge",
+            reason: "timeout",
+            message: "search skipped (timeout)",
+          })
+        }
         if (/latest|breaking/i.test(body.message)) {
           return Response.json({
             search: true,
@@ -1082,5 +1091,22 @@ describe("OpenTUI client", () => {
     expect(current.agentRequests).toHaveLength(1)
     expect(chat.permission()).toBeNull()
     expect(chat.streaming()).toBe(false)
+  })
+
+  test("renders 'search skipped (timeout)' notice and search state on fail-open timeout", async () => {
+    current = startMock(["Done", " anyway."], { mode: "chat" })
+    const { setup, chat } = await mount(current)
+    setupRef = setup
+
+    setup.mockInput.typeText("timeout-prep question")
+    setup.mockInput.pressEnter()
+
+    const frame = await setup.waitForFrame((text: string) =>
+      text.includes("search skipped (timeout)"),
+    )
+    expect(frame).toContain("search skipped (timeout)")
+    const assistant = chat.activeSession()?.messages.find((m) => m.role === "assistant")
+    expect(assistant?.search?.status).toBe("failed")
+    expect(assistant?.search?.error).toBe("search skipped (timeout)")
   })
 })

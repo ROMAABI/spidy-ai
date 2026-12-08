@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from config.settings import Settings
-from core.nim import chat_completions_url, is_nim_endpoint
+from core.nim import chat_completions_url, is_local_endpoint, is_nim_endpoint
 from utils import runlog
 
 _THOUGHT_PATTERN = re.compile(r"<\|channel>.*?<channel\|>", re.S)
@@ -118,6 +118,7 @@ class LlamaClient:
         temperature: float | None = None,
     ) -> str:
         """Run a single non-streaming completion and return the text."""
+        started = time.monotonic()
         temp = self.settings.temperature if temperature is None else temperature
         if not _is_gemma_model(self.settings.model):
             messages, no_thinking = _parse_gemma_prompt(prompt)
@@ -146,6 +147,20 @@ class LlamaClient:
                     )
                     response.raise_for_status()
                     data = response.json()
+                if runlog.timing_enabled():
+                    runlog.log(
+                        {
+                            "type": "llm_complete",
+                            "model": self.settings.model,
+                            "n_predict": n_predict,
+                            "ms": round((time.monotonic() - started) * 1000, 1),
+                            "prompt_tokens_est": len(
+                                json.dumps(payload["messages"], ensure_ascii=False)
+                            )
+                            // 4,
+                            "usage": data.get("usage"),
+                        }
+                    )
                 choice = (data.get("choices") or [{}])[0]
                 content = (choice.get("message") or {}).get("content") or ""
                 return _clean_output(content).strip()
@@ -169,12 +184,9 @@ class LlamaClient:
         return _clean_output(data.get("content", "")).strip()
 
     async def warmup(self, messages: list[dict[str, str]]) -> bool:
-        """Prime the server prompt cache without generating a real answer.
-
-        The first request of a session pays for processing the whole system
-        prompt and tool catalog. Sending the same prefix once with
-        ``n_predict=1`` makes every later request reuse it.
-        """
+        """Prime the local llama-server prompt cache without generating a real answer."""
+        if not is_local_endpoint(self.settings.base_url):
+            return False
         if not _is_gemma_model(self.settings.model):
             url = chat_completions_url(self.settings.base_url)
             payload: dict[str, Any] = {

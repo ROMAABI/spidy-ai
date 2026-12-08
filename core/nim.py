@@ -14,6 +14,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 NIM_HOST = "https://integrate.api.nvidia.com"
 NIM_BASE_URL = f"{NIM_HOST}/v1"
@@ -49,6 +50,16 @@ def config_dir() -> Path:
 def is_nim_endpoint(base_url: str) -> bool:
     normalized = (base_url or "").rstrip("/")
     return normalized in (NIM_BASE_URL, NIM_HOST)
+
+
+def is_local_endpoint(base_url: str) -> bool:
+    """True only for local loopback servers (llama-server), never NIM/remote hosts."""
+    if not base_url or is_nim_endpoint(base_url):
+        return False
+    host = (
+        urlparse(base_url if "://" in base_url else f"http://{base_url}").hostname or ""
+    ).lower()
+    return host in ("127.0.0.1", "localhost", "::1", "0.0.0.0")
 
 
 def chat_completions_url(base_url: str) -> str:
@@ -162,6 +173,7 @@ __all__ = [
     "CrosshairConfig",
     "available_models",
     "config_dir",
+    "is_local_endpoint",
     "is_nim_endpoint",
     "load_crosshair_config",
     "resolve_api_key",

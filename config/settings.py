@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import tomllib
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,7 @@ class Settings:
     brain: str = "nim"  # nim | local (local is a legacy opt-in only)
     base_url: str = NIM_BASE_URL
     model: str = DEFAULT_MODEL
+    fast_model: str = ""  # optional small/fast model for search judge, rewrite, and titles
     temperature: float = DEFAULT_TEMPERATURE
     api_key: str = ""
     _api_key_from_crosshair: bool = field(default=False, repr=False, compare=False)
@@ -105,6 +106,11 @@ class Settings:
             data = tomllib.loads(path.read_text())
 
         settings.brain = str(data.get("brain", {}).get("provider", settings.brain)).lower()
+        settings.fast_model = str(
+            data.get("brain", {}).get("fast_model")
+            or data.get("model", {}).get("fast_model")
+            or settings.fast_model
+        ).strip()
         settings.title = data.get("ui", {}).get("title", settings.title)
         settings.username = data.get("ui", {}).get("name", settings.username)
         settings.theme = data.get("ui", {}).get("theme", settings.theme)
@@ -281,8 +287,18 @@ class Settings:
                     settings.model = loaded
             except Exception:
                 pass
+        env_fast_model = os.getenv("SPIDY_FAST_MODEL")
+        if env_fast_model is not None:
+            settings.fast_model = env_fast_model.strip()
         settings.theme = os.getenv("SPIDY_THEME", settings.theme)
         return settings
+
+    def with_fast_model(self) -> "Settings":
+        """Return settings routed to fast_model when configured, else self."""
+        target = (self.fast_model or "").strip()
+        if not target or target == self.model:
+            return self
+        return replace(self, model=target)
 
     def as_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -367,6 +383,7 @@ class Settings:
             "brain": {
                 "provider": self.brain,
                 "model": self.model if self.brain == "nim" else "",
+                "fast_model": self.fast_model,
             },
             "server": {
                 "base_url": self.base_url,

@@ -4,6 +4,7 @@ import asyncio
 import html
 import re
 import time
+from contextvars import ContextVar
 from datetime import datetime
 from html.parser import HTMLParser
 from urllib.parse import quote_plus, unquote, urlencode, urlparse
@@ -27,17 +28,46 @@ _FRESH_RE = re.compile(
     r"this (week|month|year)|yesterday)\b",
     re.IGNORECASE,
 )
-# Page deep-read: top pages, fetched in parallel under one overall timeout.
+# Page deep-read: top pages, fetched in parallel under one overall 6s timeout.
 _DEEP_READ_PAGES = 3
-_DEEP_READ_TIMEOUT = 10.0
+_DEEP_READ_TIMEOUT = 6.0
 _EXCERPT_CHARS = 400
+_REWRITE_TIMEOUT = 5.0
+_LAST_RESEARCH_TIMEOUT_STAGE: ContextVar[str | None] = ContextVar(
+    "spidy_research_timeout_stage", default=None
+)
+
+
+def reset_timeout_stage() -> None:
+    """Clear the per-task timeout marker before running search phases."""
+    _LAST_RESEARCH_TIMEOUT_STAGE.set(None)
+
+
+def take_timeout_stage() -> str | None:
+    """Consume the latest research timeout stage ('rewrite' | 'search' | 'deep_read')."""
+    stage = _LAST_RESEARCH_TIMEOUT_STAGE.get()
+    _LAST_RESEARCH_TIMEOUT_STAGE.set(None)
+    return stage
+
+
+def _log_search_timeout(stage: str, *, timeout_s: float, **extra: object) -> None:
+    """Always log fail-open research timeouts to runlog and mark the current task."""
+    _LAST_RESEARCH_TIMEOUT_STAGE.set(stage)
+    runlog.log(
+        {
+            "type": "search_skipped",
+            "stage": stage,
+            "reason": "timeout",
+            "timeout_s": timeout_s,
+            **extra,
+        }
+    )
 # Context sent to the model: ~250 tokens (≈4 chars/token). The local
 # llama-server prefills at ~20 tok/s, so context size is the whole turn's
 # latency budget; the cap stays well under the ~2000-token ceiling.
 _CONTEXT_CHAR_BUDGET = 1800
-# Search reliability: each SearXNG request gets its own 12s budget, one retry,
-# then a different engine set / instance is tried.
-_SEARCH_TIMEOUT = 12.0
+# Search reliability: hard 8s SearXNG budget so blocked engines fail open cleanly.
+_SEARCH_TIMEOUT = 8.0
 _SEARCH_RETRIES = 1
 _SHOPPING_DOMAINS = (
     "amazon.in", "flipkart.com", "gsmarena.com", "91mobiles.com", "smartprix.com",
@@ -194,13 +224,25 @@ async def rewrite_query(
     fallback = _rule_query(message, history, region, intent)
     rewritten = fallback
     try:
-        raw = await client.complete(  # type: ignore[attr-defined]
-            _rewrite_prompt(message, history, region, intent), n_predict=24, temperature=0.2
+        raw = await asyncio.wait_for(
+            client.complete(  # type: ignore[attr-defined]
+                _rewrite_prompt(message, history, region, intent),
+                n_predict=24,
+                temperature=0.2,
+            ),
+            timeout=_REWRITE_TIMEOUT,
         )
         clean = re.sub(r"\s+", " ", (raw or "").strip()).strip("\"'`*_#.").strip()
         clean = clean.split("<end_of_turn>")[0].strip()[:120]
         if len(clean) >= 3:
             rewritten = clean
+    except asyncio.TimeoutError:
+        _log_search_timeout(
+            "rewrite",
+            timeout_s=_REWRITE_TIMEOUT,
+            message=message[:200],
+            ms=round((time.monotonic() - started) * 1000, 1),
+        )
     except Exception:  # noqa: BLE001 - the rule-based fallback is always available
         pass
     runlog.log(
@@ -641,10 +683,13 @@ async def _fetch_direct_page(
         response = await client.get(
             target_url,
             headers={"User-Agent": ua, "Accept-Language": "en-IN,en;q=0.8"},
-            timeout=_SEARCH_TIMEOUT,
+            timeout=_DEEP_READ_TIMEOUT,
         )
         response.raise_for_status()
         return _direct_page_text(response.text)
+    except (asyncio.TimeoutError, httpx.TimeoutException):
+        _log_search_timeout("deep_read", timeout_s=_DEEP_READ_TIMEOUT, url=target_url)
+        return ""
     except Exception:  # noqa: BLE001 - best effort
         return ""
 
@@ -731,7 +776,11 @@ async def _enrich(
                     asyncio.gather(*(read(index, result) for index, result in targets)),
                     timeout=_DEEP_READ_TIMEOUT,
                 )
-            except (asyncio.TimeoutError, Exception):  # noqa: BLE001 - keep what we got
+            except asyncio.TimeoutError:
+                _log_search_timeout(
+                    "deep_read", timeout_s=_DEEP_READ_TIMEOUT, pages=len(targets)
+                )
+            except Exception:  # noqa: BLE001 - keep what we got
                 pass
 
     return enriched
@@ -829,34 +878,48 @@ async def web_search(
                         continue
             return []
 
-        # First pass: rewritten query, shopping category and recency when needed.
-        retailers = _dedupe(retailer_pages(query, entity), set())
-        raw = await try_search(query, primary_range, categories)
-        # For availability questions add the retailer search pages themselves;
-        # the deep-read phase fetches their text and we can link them directly.
-        raw.extend([dict(page) for page in retailers])
-        filtered = relevant_results(raw, query, intent)
+        async def _gather_search() -> list[dict[str, str]]:
+            # First pass: rewritten query, shopping category and recency when needed.
+            retailers = _dedupe(retailer_pages(query, entity), set())
+            raw = await try_search(query, primary_range, categories)
+            # For availability questions add the retailer search pages themselves;
+            # the deep-read phase fetches their text and we can link them directly.
+            raw.extend([dict(page) for page in retailers])
+            result_list = relevant_results(raw, query, intent)
 
-        # Second pass: one broader/refined query when the entity gate found too few.
-        if len(filtered) < 2:
-            more = await try_search(broader, wider_range, "general")
-            # try_search already deduped and extended `seen`.
-            filtered = relevant_results(more, query, intent)
-            filtered.extend([dict(page) for page in retailers])
-            filtered = relevant_results(filtered, query, intent)
+            # Second pass: one broader/refined query when the entity gate found too few.
+            if len(result_list) < 2:
+                more = await try_search(broader, wider_range, "general")
+                # try_search already deduped and extended `seen`.
+                result_list = relevant_results(more, query, intent)
+                result_list.extend([dict(page) for page in retailers])
+                result_list = relevant_results(result_list, query, intent)
 
-        # Last resort before giving up: DuckDuckGo HTML (never Wikipedia results).
-        if len(filtered) < 2:
-            for provider in (_search_duckduckgo, _search_ddg_lite):
-                try:
-                    results = await provider(client, broader, ua)
-                except Exception:
-                    continue
-                if results:
-                    attempts_log.append(f"{provider.__name__}: {len(results)}")
-                    filtered = relevant_results(_dedupe(results, seen), query, intent)
-                    if len(filtered) >= 2:
-                        break
+            # Last resort before giving up: DuckDuckGo HTML (never Wikipedia results).
+            if len(result_list) < 2:
+                for provider in (_search_duckduckgo, _search_ddg_lite):
+                    try:
+                        results = await provider(client, broader, ua)
+                    except Exception:
+                        continue
+                    if results:
+                        attempts_log.append(f"{provider.__name__}: {len(results)}")
+                        result_list = relevant_results(_dedupe(results, seen), query, intent)
+                        if len(result_list) >= 2:
+                            break
+            return result_list
+
+        try:
+            filtered = await asyncio.wait_for(_gather_search(), timeout=_SEARCH_TIMEOUT)
+        except asyncio.TimeoutError:
+            attempts_log.append(f"timeout>{_SEARCH_TIMEOUT}s")
+            _log_search_timeout(
+                "search",
+                timeout_s=_SEARCH_TIMEOUT,
+                query=query,
+                ms=round((time.monotonic() - started) * 1000, 1),
+            )
+            filtered = []
 
         # Rank before slicing so low-trust pages do not consume the top_n slots.
         filtered = _rank_results(filtered)[:top_n]
