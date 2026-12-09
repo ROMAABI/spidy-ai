@@ -160,13 +160,35 @@ STATUS_JS = """(() => {
 })()"""
 
 
+def _decode_remote_value(node: Any) -> Any:
+    """Decode a WebDriver BiDi RemoteValue into plain Python data."""
+    if not isinstance(node, dict):
+        return node
+    kind = node.get("type")
+    if kind in ("undefined", "null"):
+        return None
+    val = node.get("value")
+    if kind == "array" and isinstance(val, list):
+        return [_decode_remote_value(elem) for elem in val]
+    if kind == "object" and isinstance(val, list):
+        out: dict[str, Any] = {}
+        for pair in val:
+            if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                k, v = pair
+                out[str(_decode_remote_value(k))] = _decode_remote_value(v)
+        return out
+    if "value" in node:
+        return val
+    return None
+
+
 def _bidi_value(result: dict[str, Any]) -> Any:
-    item = (result.get("result") or {}).get("value")
-    if isinstance(item, list):
-        return {key: _bidi_value(value) for key, value in item}
-    if isinstance(item, dict):
-        return item.get("value")
-    return item
+    if not isinstance(result, dict):
+        return result
+    inner = result.get("result")
+    if isinstance(inner, dict):
+        return _decode_remote_value(inner)
+    return _decode_remote_value(result)
 
 
 async def eval_bidi(
@@ -201,10 +223,39 @@ async def _evaluate(expression: str, context: str, port: int) -> Any:
     return await eval_bidi(expression, context, port)
 
 
-async def _current_context(port: int) -> str:
-    """Context id of the media tab, falling back to the newest real tab."""
+_BLANK_URLS = frozenset({"", "about:blank", "about:home", "about:newtab"})
+_LAST_CONTEXT: dict[int, str] = {}
+
+
+async def _current_context(port: int, selector: str = "") -> str:
+    """Resolve a live Zen tab: explicit selector > last active > media tab > real tab."""
     tree = await _bridge.call("browsingContext.getTree", {}, port)
     contexts = tree.get("contexts") or []
+    live = {str(c.get("context") or ""): c for c in contexts}
+
+    sel = (selector or "").strip()
+    if sel:
+        if sel in live:
+            _LAST_CONTEXT[port] = sel
+            return sel
+        tabs = [c for c in contexts if str(c.get("url") or "") not in ("", "about:blank")]
+        if sel.isdigit() and 0 <= int(sel) < len(tabs):
+            chosen = str(tabs[int(sel)].get("context") or "")
+            if chosen:
+                _LAST_CONTEXT[port] = chosen
+                return chosen
+        low = sel.lower()
+        for c in tabs:
+            if low in str(c.get("url") or "").lower():
+                chosen = str(c.get("context") or "")
+                if chosen:
+                    _LAST_CONTEXT[port] = chosen
+                    return chosen
+
+    remembered = _LAST_CONTEXT.get(port, "")
+    if remembered and remembered in live:
+        return remembered
+
     media = [
         context
         for context in contexts
@@ -216,7 +267,7 @@ async def _current_context(port: int) -> str:
     real = [
         context
         for context in contexts
-        if str(context.get("url") or "") not in ("about:blank", "")
+        if str(context.get("url") or "") not in _BLANK_URLS
     ]
     if real:
         return str(real[-1].get("context") or "")
@@ -287,18 +338,26 @@ async def zen_navigate(context: ToolContext, args: dict[str, Any]) -> ToolResult
             {"context": context, "url": url, "wait": "none"},
             port,
         )
+        if context:
+            _LAST_CONTEXT[port] = context
     except Exception as exc:  # noqa: BLE001
         return ToolResult.failure(f"{type(exc).__name__}: {exc}")
-    return ToolResult.success(f"Opened {url} in Zen", requested_url=url, bidi=result)
+    return ToolResult.success(
+        f"Opened {url} in Zen (context={context})",
+        requested_url=url,
+        context=context,
+        bidi=result,
+    )
 
 
 async def zen_eval(context: ToolContext, args: dict[str, Any]) -> ToolResult:
     expression = str(args.get("expression") or "").strip()
     if not expression:
         return ToolResult.failure("expression is required")
+    selector = str(args.get("context") or "").strip()
     try:
         port = _port(args)
-        target = await _current_context(port)
+        target = await _current_context(port, selector)
         value = await _evaluate(expression, target, port)
     except Exception as exc:  # noqa: BLE001
         return ToolResult.failure(f"{type(exc).__name__}: {exc}")
@@ -416,10 +475,11 @@ def zen_tools() -> list[ToolSpec]:
         ),
         ToolSpec(
             name="zen_eval",
-            description="Evaluate JavaScript in the current Zen tab (read DOM or interact).",
+            description="Evaluate JavaScript in a Zen tab (defaults to last navigated/active real tab; batch DOM queries in one script).",
             parameters=object_schema(
                 {
                     "expression": string_prop("JavaScript expression"),
+                    "context": string_prop("Optional tab index ('0'), URL substring, or BiDi context ID"),
                     "port": integer_prop("BiDi port"),
                 }
             ),

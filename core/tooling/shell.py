@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import signal
 from typing import Any
 
@@ -11,6 +12,7 @@ from core.tooling.types import (
     ToolContext,
     ToolResult,
     ToolSpec,
+    boolean_prop,
     integer_prop,
     object_schema,
     string_prop,
@@ -19,6 +21,26 @@ from core.tooling.types import (
 DEFAULT_TIMEOUT = 120
 MAX_TIMEOUT = 600
 MAX_STREAM_CHARS = 20_000
+
+_PLAYER_LAUNCH_RE = re.compile(
+    r"^\s*(?:(?:env|nohup|setsid|dbus-launch)\s+)*"
+    r"(?:mpv|vlc|cvlc|ffplay|mplayer|rhythmbox|audacious|clementine|elisa|amberol|lollypop)\b",
+    re.IGNORECASE,
+)
+_NON_BLOCKING_FLAG_RE = re.compile(
+    r"(?:^|\s)(?:-h|--help|--version|-V|--list-options)\b|[|;&]|"
+    r"^\s*(?:which|command|pgrep|pkill|kill|ps|man)\b",
+    re.IGNORECASE,
+)
+
+
+def _should_run_in_background(command: str, explicit: bool) -> bool:
+    """True when bash should detach immediately instead of waiting for process exit."""
+    if explicit:
+        return True
+    if _NON_BLOCKING_FLAG_RE.search(command):
+        return False
+    return bool(_PLAYER_LAUNCH_RE.match(command))
 
 
 def _clip(text: str, limit: int = MAX_STREAM_CHARS) -> str:
@@ -59,6 +81,36 @@ async def run_bash(context: ToolContext, args: dict[str, Any]) -> ToolResult:
     env.setdefault("PAGER", "cat")
     env.setdefault("TERM", "dumb")
     env.setdefault("NO_COLOR", "1")
+
+    if _should_run_in_background(command, bool(args.get("background"))):
+        try:
+            proc = await asyncio.create_subprocess_shell(
+                command,
+                cwd=str(cwd),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                env=env,
+                start_new_session=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ToolResult.failure(f"Could not start command: {exc}")
+        await asyncio.sleep(0.35)
+        if proc.returncode is not None and proc.returncode != 0:
+            return ToolResult.failure(
+                f"Background command exited immediately with code {proc.returncode}."
+            )
+        return ToolResult(
+            ok=True,
+            output=f"Started in background (pid={proc.pid}).",
+            metadata={
+                "exit_code": 0,
+                "background": True,
+                "pid": proc.pid,
+                "command": command,
+                "cwd": context.relative(cwd),
+            },
+        )
 
     try:
         proc = await asyncio.create_subprocess_shell(
@@ -154,6 +206,9 @@ def shell_tools() -> list[ToolSpec]:
                         maximum=MAX_TIMEOUT,
                     ),
                     "workdir": string_prop("Workspace-relative working directory (default '.')"),
+                    "background": boolean_prop(
+                        "Run detached in the background (for media players, GUI apps, servers) and return immediately"
+                    ),
                     "description": string_prop("Short human-readable description of the command"),
                 },
                 ["command"],

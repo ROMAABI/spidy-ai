@@ -49,6 +49,10 @@ def test_fast_commands_match(message: str, label: str) -> None:
         "play something in browser",
         "play any funk u know in spotube",
         "play funk music via spotube",
+        "play any phonk song found in music dir play by kew",
+        "play song in kew media player",
+        "play song in my local play list",
+        "play tracks from ~/Music",
     ],
 )
 def test_contextual_requests_fall_through_to_agent(message: str) -> None:

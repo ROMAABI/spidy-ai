@@ -87,9 +87,17 @@ _OTHER_PLATFORMS = (
     "instagram", "insta", "tiktok", "facebook", "reels", "twitter", "x.com",
     "zen", "firefox", "chrome", "chromium", "browser",
     "spotube", "spotify app", "music app",
+    "kew", "mpv", "vlc", "cmus", "ncmpcpp", "rhythmbox", "audacious",
+    "clementine", "elisa", "amberol", "lollypop", "mplayer", "ffplay",
+    "media player", "music player",
 )
 _OTHER_PLATFORM_RE = re.compile(
     r"\b(?:" + "|".join(re.escape(name) for name in _OTHER_PLATFORMS) + r")\b",
+    re.I,
+)
+_LOCAL_MEDIA_RE = re.compile(
+    r"\b(?:local|playlist|play\s*list|folder|dir|directory|library|"
+    r"music\s+dir|music\s+folder)\b|(?:~/|/(?:home|tmp|mnt|media)/)",
     re.I,
 )
 # Words that carry no search intent: "play another video" is not a song title.
@@ -142,7 +150,9 @@ def _means_current_item(query: str) -> bool:
 
 
 def _names_other_platform(text: str) -> bool:
-    return bool(_OTHER_PLATFORM_RE.search(text or ""))
+    return bool(
+        _OTHER_PLATFORM_RE.search(text or "") or _LOCAL_MEDIA_RE.search(text or "")
+    )
 
 
 @dataclass

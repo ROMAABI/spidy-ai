@@ -104,3 +104,72 @@ async def test_zen_session_uses_shared_zen_helpers(monkeypatch) -> None:
     seen.clear()
     assert await session.play("https://www.youtube.com/watch?v=123") == "unmuted|playing|1.5|Demo"
     assert zen.STATUS_JS in seen
+
+
+@pytest.mark.asyncio
+async def test_zen_current_context_skips_about_home_and_tracks_last_navigated(
+    monkeypatch, ctx
+) -> None:
+    zen._LAST_CONTEXT.clear()
+    seen_targets: list[str] = []
+
+    async def fake_call(method: str, params: dict, port: int) -> dict:
+        if method == "browsingContext.create":
+            return {"context": "ctx-wa"}
+        if method == "browsingContext.navigate":
+            return {}
+        if method == "browsingContext.getTree":
+            return {
+                "contexts": [
+                    {"context": "ctx-wa", "url": "https://web.whatsapp.com/"},
+                    {"context": "ctx-home", "url": "about:home"},
+                ]
+            }
+        if method == "script.evaluate":
+            seen_targets.append(params["target"]["context"])
+            return {"result": {"value": "WhatsApp"}}
+        return {}
+
+    monkeypatch.setattr(zen._bridge, "call", fake_call)
+    nav = await zen.zen_navigate(ctx, {"url": "https://web.whatsapp.com"})
+    assert nav.ok is True
+    ev = await zen.zen_eval(ctx, {"expression": "document.title"})
+    assert ev.ok is True
+    assert seen_targets == ["ctx-wa"]
+
+    zen._LAST_CONTEXT.clear()
+    assert await zen._current_context(zen.DEFAULT_PORT) == "ctx-wa"
+
+
+def test_bidi_value_decodes_arrays_and_nested_objects() -> None:
+    arr_payload = {
+        "result": {
+            "type": "array",
+            "value": [
+                {"type": "string", "value": "Mahesh Jack"},
+                {"type": "number", "value": 42},
+                {"type": "null"},
+            ],
+        }
+    }
+    assert zen._bidi_value(arr_payload) == ["Mahesh Jack", 42, None]
+
+    obj_payload = {
+        "result": {
+            "type": "object",
+            "value": [
+                ["count", {"type": "number", "value": 2}],
+                [
+                    "names",
+                    {
+                        "type": "array",
+                        "value": [
+                            {"type": "string", "value": "Amma"},
+                            {"type": "string", "value": "Mahesh"},
+                        ],
+                    },
+                ],
+            ],
+        }
+    }
+    assert zen._bidi_value(obj_payload) == {"count": 2, "names": ["Amma", "Mahesh"]}

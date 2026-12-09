@@ -233,3 +233,35 @@ def test_credential_paths_are_blocked_in_home_workspace() -> None:
 
     with pytest.raises(ValueError, match="credential"):
         ToolContext(root="~").resolve("~/.ssh/id_ed25519")
+
+
+@pytest.mark.asyncio
+async def test_bash_media_player_and_background_return_immediately(tmp_path: Path) -> None:
+    import os
+    import signal
+    import time
+    from core.tooling.shell import run_bash
+    from core.tooling.types import ToolContext
+
+    ctx = ToolContext(root=tmp_path)
+    # Explicit background=True detaches immediately without waiting for process exit.
+    t0 = time.monotonic()
+    res = await run_bash(ctx, {"command": "sleep 30", "background": True})
+    elapsed = time.monotonic() - t0
+    assert res.ok is True
+    assert res.metadata.get("background") is True
+    assert elapsed < 2.0
+    pid = res.metadata.get("pid")
+    if isinstance(pid, int):
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    # Auto-background detects foreground media player launches (even without background=True)
+    # while still running --version / pgrep probes normally.
+    from core.tooling.shell import _should_run_in_background
+
+    assert _should_run_in_background('mpv --no-video "/home/spix/Music/song.m4a"', False) is True
+    assert _should_run_in_background("mpv --version", False) is False
+    assert _should_run_in_background("pgrep -x mpv", False) is False
