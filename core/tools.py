@@ -239,7 +239,7 @@ The workspace root is `{WORKSPACE}`. All paths are relative to it unless absolut
 {SKILLS}
 
 ## Tool Calling
-Use the native tool-calling interface when available. If you must emit a tool call as text, use exactly:
+Use the native tool-calling interface when available (the shell tool is named `bash`, never `shell`). Never emit `<|tool_call|>`, `<|tool_name>`, or `<|parameter>` tokens as text. If you must emit a tool call as text, use exactly:
 <tool_call>
 {"name": "read", "arguments": {"path": "src/main.py"}}
 </tool_call>

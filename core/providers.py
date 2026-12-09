@@ -227,6 +227,8 @@ class NativeToolProvider:
             messages, tools, stream=True, temperature=temperature, max_tokens=max_tokens,
             top_p=top_p, repeat_penalty=repeat_penalty,
         )
+        if tools and "stop" not in payload:
+            payload["stop"] = ["<|parameter><|parameter><|parameter>"]
         timeout = httpx.Timeout(connect=10.0, read=30.0, write=30.0, pool=10.0)
         url = chat_completions_url(self.settings.base_url)
 

@@ -245,6 +245,8 @@ class AgentOrchestrator:
 
     # ── Lazy tool-group selection ───────────────────────────────────────
 
+    _LEAKED_TOOL_RE = re.compile(r"<\|(?:tool_call|tool_name|parameter|call)[^>]*\|?>.*", re.DOTALL)
+
     _GROUP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ("gui", re.compile(
             r"\b(gui|screen|screenshot|window|windows|hypr|hyprland|mouse|click|double_click|"
@@ -880,8 +882,11 @@ class AgentOrchestrator:
             turn_gen_ms = state["gen_ms_total"]
             round_trips += int(state.get("_round_trips", 0))
 
-            if state["finish_reason"] == "length" and not state["tool_calls"] and not state.get("continued"):
-                partial = "".join(state["text"]).strip()
+            raw_text = "".join(state["text"])
+            leaked_tool_tokens = bool(not state["tool_calls"] and self._LEAKED_TOOL_RE.search(raw_text))
+
+            if state["finish_reason"] == "length" and not state["tool_calls"] and not state.get("continued") and not leaked_tool_tokens:
+                partial = raw_text.strip()
                 if partial:
                     state["continued"] = True
                     continuation = await self._continue_answer(conversation, partial)
@@ -891,11 +896,13 @@ class AgentOrchestrator:
                         state["finish_reason"] = "stop"
 
             text = "".join(state["text"])
+            if leaked_tool_tokens:
+                text = self._LEAKED_TOOL_RE.sub("", text).strip()
             reasoning = "".join(state["reasoning"])
             tool_calls: list[ToolCall] = state["tool_calls"] or []
             # Some NIM reasoning models emit reasoning but no final text. Use it
             # as the answer rather than ending the turn with "no final answer".
-            if not text.strip() and not tool_calls and reasoning.strip():
+            if not text.strip() and not tool_calls and not leaked_tool_tokens and reasoning.strip():
                 text = reasoning.strip()
             if reasoning:
                 yield AgentEvent("reasoning_done", reasoning)
@@ -905,6 +912,19 @@ class AgentOrchestrator:
             )
 
             if not tool_calls:
+                if leaked_tool_tokens and empty_retries < 1:
+                    empty_retries += 1
+                    conversation.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your previous response leaked raw <|tool_call|> text tokens instead of calling a tool. "
+                                "Use the native tool_calls API (the shell tool is named 'bash', never 'shell') and do not emit <|tool_call|> tokens as text."
+                            ),
+                        }
+                    )
+                    continue
+
                 if not text.strip() and empty_retries < 1:
                     empty_retries += 1
                     conversation.append(

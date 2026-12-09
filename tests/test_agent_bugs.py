@@ -177,3 +177,55 @@ def test_compaction_drops_old_tool_outputs_first() -> None:
     )
     assert dropped[0]["content"] == "question"
     assert len(dropped[1]["content"]) < 100
+
+
+@pytest.mark.asyncio
+async def test_leaked_tool_tokens_trigger_retry_and_strip(tmp_path) -> None:
+    from core.agent import AgentRuntime
+    from core.providers import ProviderEvent
+    from core.tools import ToolCall
+
+    class LeakingProvider:
+        last_provider = "native"
+        calls = 0
+
+        async def stream_step(self, messages, tools, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                yield ProviderEvent(
+                    "text",
+                    "Let me check.\n<|tool_call|><|tool_name>shell<|tool_name><|parameter>command>which kew",
+                )
+                yield ProviderEvent("done", finish_reason="length")
+            else:
+                yield ProviderEvent(
+                    "tool_calls",
+                    tool_calls=[ToolCall(id="c1", name="list_dir", arguments={"path": "."})],
+                    finish_reason="tool_calls",
+                )
+                yield ProviderEvent("done", finish_reason="tool_calls")
+
+        async def _third_or_final(self):
+            pass
+
+    class TwoStepProvider(LeakingProvider):
+        async def stream_step(self, messages, tools, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                yield ProviderEvent(
+                    "text",
+                    "Let me check.\n<|tool_call|><|tool_name>shell<|tool_name><|parameter>command>which kew",
+                )
+                yield ProviderEvent("done", finish_reason="length")
+            elif self.calls == 2:
+                assert any("native tool_calls API" in str(m.get("content", "")) for m in messages)
+                yield ProviderEvent("text", "Playing melody songs in kew.")
+                yield ProviderEvent("done", finish_reason="stop")
+
+    provider = TwoStepProvider()
+    runtime = AgentRuntime(provider=provider, workspace=tmp_path)
+    events = [ev async for ev in runtime.run([{"role": "user", "content": "use kew"}])]
+    assert provider.calls == 2
+    final = [ev.data for ev in events if ev.kind == "final"][-1]
+    assert "<|tool_call|>" not in final
+    assert "Playing melody songs in kew." in final
