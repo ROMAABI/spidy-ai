@@ -35,11 +35,49 @@ class ZenSession:
         self.context = ""
         self._lock = asyncio.Lock()
 
+    async def _ensure_context(self, *, create: bool = True) -> str:
+        """Resolve a live browsing context, dropping stale closed tab IDs."""
+        tree = await self.bridge.call("browsingContext.getTree", {}, DEFAULT_PORT)
+        contexts = tree.get("contexts")
+        if isinstance(contexts, list):
+            live_ids = {str(item.get("context") or "") for item in contexts}
+            if self.context and self.context in live_ids:
+                return self.context
+            self.context = ""
+            usable = [
+                item for item in contexts
+                if "youtube.com/watch" in str(item.get("url") or "")
+            ]
+            if usable:
+                self.context = str(usable[0].get("context") or "")
+                return self.context
+        if self.context:
+            return self.context
+        if not create:
+            return ""
+        created = await self.bridge.call(
+            "browsingContext.create", {"type": "tab"}, DEFAULT_PORT
+        )
+        self.context = str(created.get("context") or "")
+        return self.context
+
     async def fullscreen(self) -> str:
         async with self._lock:
             if not self.context:
                 return "no video tab"
-            outcome = await fullscreen_context(self.context, DEFAULT_PORT, bridge=self.bridge)
+            try:
+                outcome = await fullscreen_context(
+                    self.context, DEFAULT_PORT, bridge=self.bridge
+                )
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc).lower()
+                if "no such frame" not in msg and "not found" not in msg:
+                    raise
+                self.context = ""
+                ctx = await self._ensure_context(create=False)
+                if not ctx:
+                    return "no video tab"
+                outcome = await fullscreen_context(ctx, DEFAULT_PORT, bridge=self.bridge)
             if outcome == "no-video":
                 return "no video in tab"
             if outcome == "fullscreen":
@@ -48,28 +86,29 @@ class ZenSession:
 
     async def play(self, url: str) -> str:
         async with self._lock:
-            if not self.context:
-                tree = await self.bridge.call("browsingContext.getTree", {}, DEFAULT_PORT)
-                contexts = tree.get("contexts") or []
-                usable = [
-                    context for context in contexts
-                    if "youtube.com/watch" in str(context.get("url") or "")
-                ]
-                if usable:
-                    self.context = str(usable[0].get("context"))
-                else:
-                    created = await self.bridge.call(
-                        "browsingContext.create", {"type": "tab"}, DEFAULT_PORT
-                    )
-                    self.context = str(created.get("context") or "")
-            if not self.context:
+            ctx = self.context or await self._ensure_context(create=True)
+            if not ctx:
                 raise RuntimeError("Zen returned no browsing context")
-            await self.bridge.call(
-                "browsingContext.navigate",
-                {"context": self.context, "url": url, "wait": "none"},
-                DEFAULT_PORT,
-            )
-            return await play_context(self.context, DEFAULT_PORT, bridge=self.bridge)
+            try:
+                await self.bridge.call(
+                    "browsingContext.navigate",
+                    {"context": ctx, "url": url, "wait": "none"},
+                    DEFAULT_PORT,
+                )
+            except Exception as exc:  # noqa: BLE001 - retry once if tab closed mid-call
+                msg = str(exc).lower()
+                if "no such frame" not in msg and "not found" not in msg:
+                    raise
+                self.context = ""
+                ctx = await self._ensure_context(create=True)
+                if not ctx:
+                    raise
+                await self.bridge.call(
+                    "browsingContext.navigate",
+                    {"context": ctx, "url": url, "wait": "none"},
+                    DEFAULT_PORT,
+                )
+            return await play_context(ctx, DEFAULT_PORT, bridge=self.bridge)
 
 
 async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

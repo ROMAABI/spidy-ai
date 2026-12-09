@@ -262,7 +262,8 @@ class AgentOrchestrator:
         )),
         ("zen", re.compile(
             r"\b(zen|zen_|firefox|tab|tabs|browser|youtube|yt|spotify|soundcloud|instagram|"
-            r"linkedin|video|reel|reels|play|pause|music|song|fullscreen|fullwidth|unmute|"
+            r"linkedin|whatsapp|telegram|discord|slack|gmail|mail|message|msg|dm|chat|reply|"
+            r"video|reel|reels|play|pause|music|song|fullscreen|fullwidth|unmute|"
             r"watch|https?://)\b|\b[a-z0-9-]+\.(?:com|org|net|io|dev|app|in|co|ai)\b",
             re.IGNORECASE,
         )),

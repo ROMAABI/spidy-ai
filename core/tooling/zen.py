@@ -24,6 +24,7 @@ from core.tooling.types import (
     ToolContext,
     ToolResult,
     ToolSpec,
+    boolean_prop,
     integer_prop,
     object_schema,
     string_prop,
@@ -317,7 +318,10 @@ async def zen_tabs(context: ToolContext, args: dict[str, Any]) -> ToolResult:
         tabs = await list_tabs(_port(args))
     except Exception as exc:  # noqa: BLE001 - tool boundary
         return ToolResult.failure(f"{type(exc).__name__}: {exc}")
-    lines = [f"{index}: {tab['title']} — {tab['url']}" for index, tab in enumerate(tabs)]
+    lines = [
+        f"{index}: {tab['title']} — {tab['url']} (context={tab['actor']})"
+        for index, tab in enumerate(tabs)
+    ]
     return ToolResult.success(
         "\n".join(lines) if lines else "No pages open in Zen.",
         count=len(tabs),
@@ -406,6 +410,381 @@ async def play_context(
     return status
 
 
+_KEY_CODES: dict[str, str] = {
+    "enter": "\uE007",
+    "return": "\uE007",
+    "tab": "\uE004",
+    "escape": "\uE00C",
+    "esc": "\uE00C",
+    "backspace": "\uE003",
+    "delete": "\uE017",
+    "del": "\uE017",
+    "arrowup": "\uE013",
+    "up": "\uE013",
+    "arrowdown": "\uE015",
+    "down": "\uE015",
+    "arrowleft": "\uE012",
+    "left": "\uE012",
+    "arrowright": "\uE014",
+    "right": "\uE014",
+    "home": "\uE011",
+    "end": "\uE010",
+    "pageup": "\uE00E",
+    "pagedown": "\uE00F",
+    "space": " ",
+    "ctrl": "\uE009",
+    "control": "\uE009",
+    "alt": "\uE00A",
+    "shift": "\uE008",
+    "meta": "\uE03D",
+    "super": "\uE03D",
+}
+
+
+def _key_value(name: str) -> str:
+    low = (name or "").strip().lower()
+    if low in _KEY_CODES:
+        return _KEY_CODES[low]
+    if name == "\n":
+        return "\uE007"
+    if len(name) == 1:
+        return name
+    raise ValueError(f"Unsupported key name: {name}")
+
+
+async def _focus_selector(target: str, selector: str, port: int) -> None:
+    if not selector.strip():
+        return
+    js = (
+        f"(() => {{"
+        f" const el = document.querySelector({json.dumps(selector)});"
+        f" if (!el) return 'not-found';"
+        f" el.scrollIntoView({{block:'center', inline:'center'}});"
+        f" el.focus();"
+        f" el.click();"
+        f" return 'ok';"
+        f"}})()"
+    )
+    res = await _evaluate(js, target, port)
+    if res == "not-found":
+        raise RuntimeError(f"Element not found for selector: {selector}")
+
+
+async def _perform_key_actions(
+    target: str, actions: list[dict[str, Any]], port: int
+) -> None:
+    await _bridge.call(
+        "input.performActions",
+        {"context": target, "actions": [{"type": "key", "id": "kbd", "actions": actions}]},
+        port,
+    )
+
+
+def _type_actions(text: str, *, clear: bool = False, submit: bool = False) -> list[dict[str, Any]]:
+    actions: list[dict[str, Any]] = []
+    if clear:
+        actions.extend(
+            [
+                {"type": "keyDown", "value": _KEY_CODES["ctrl"]},
+                {"type": "keyDown", "value": "a"},
+                {"type": "keyUp", "value": "a"},
+                {"type": "keyUp", "value": _KEY_CODES["ctrl"]},
+                {"type": "keyDown", "value": _KEY_CODES["backspace"]},
+                {"type": "keyUp", "value": _KEY_CODES["backspace"]},
+            ]
+        )
+    for ch in text:
+        val = _KEY_CODES["enter"] if ch == "\n" else ch
+        actions.append({"type": "keyDown", "value": val})
+        actions.append({"type": "keyUp", "value": val})
+    if submit:
+        actions.append({"type": "keyDown", "value": _KEY_CODES["enter"]})
+        actions.append({"type": "keyUp", "value": _KEY_CODES["enter"]})
+    return actions
+
+
+async def _perform_mouse_click(target: str, x: int, y: int, port: int) -> None:
+    await _bridge.call(
+        "input.performActions",
+        {
+            "context": target,
+            "actions": [
+                {
+                    "type": "pointer",
+                    "id": "mouse",
+                    "parameters": {"pointerType": "mouse"},
+                    "actions": [
+                        {"type": "pointerMove", "x": x, "y": y, "origin": "viewport"},
+                        {"type": "pointerDown", "button": 0},
+                        {"type": "pointerUp", "button": 0},
+                    ],
+                }
+            ],
+        },
+        port,
+    )
+
+
+def _click_target_js(selector: str, match_text: str) -> str:
+    return (
+        "(() => {"
+        f" const sel = {json.dumps(selector)};"
+        f" const txt = {json.dumps(match_text.lower())};"
+        " let el = sel ? document.querySelector(sel) : null;"
+        " if (!el && txt) {"
+        "   const isAlnum = c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');"
+        "   const hasWord = (s, q) => {"
+        "     let pos = 0;"
+        "     while ((pos = s.indexOf(q, pos)) !== -1) {"
+        "       const before = pos === 0 || !isAlnum(s[pos - 1]);"
+        "       const after = pos + q.length === s.length || !isAlnum(s[pos + q.length]);"
+        "       if (before && after) return true;"
+        "       pos += 1;"
+        "     }"
+        "     return false;"
+        "   };"
+        "   const cands = Array.from(document.querySelectorAll('span[title],[title],span[dir=\"auto\"],a,button,[role=\"button\"],[role=\"listitem\"],[role=\"row\"],[role=\"gridcell\"],[tabindex]'));"
+        "   let best = null;"
+        "   for (const node of cands) {"
+        "     const r = node.getBoundingClientRect();"
+        "     if (r.width <= 0 || r.height <= 0) continue;"
+        "     const label = ((node.getAttribute && node.getAttribute('title')) || node.innerText || node.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();"
+        "     if (!label || !label.includes(txt)) continue;"
+        "     const tier = label === txt ? 0 : (hasWord(label, txt) ? 1 : (label.startsWith(txt) ? 2 : 3));"
+        "     const area = r.width * r.height;"
+        "     if (!best || tier < best.tier || (tier === best.tier && area < best.area)) {"
+        "       best = {node, tier, area};"
+        "     }"
+        "   }"
+        "   el = best ? best.node : null;"
+        " }"
+        " if (!el) return null;"
+        " el.scrollIntoView({block:'center', inline:'center'});"
+        " const r = el.getBoundingClientRect();"
+        " return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), tag: el.tagName, text: (el.innerText || el.textContent || '').trim().slice(0, 80)};"
+        "})()"
+    )
+
+
+async def zen_type(context: ToolContext, args: dict[str, Any]) -> ToolResult:
+    """Type text into the focused or selected Zen element using trusted BiDi keystrokes."""
+    text = args.get("text")
+    if not isinstance(text, str) or text == "":
+        return ToolResult.failure("text is required")
+    selector = str(args.get("selector") or "").strip()
+    tab_selector = str(args.get("context") or "").strip()
+    submit = bool(args.get("submit", False))
+    clear = bool(args.get("clear", False))
+    try:
+        port = _port(args)
+        target = await _current_context(port, tab_selector)
+        if selector:
+            await _focus_selector(target, selector, port)
+        actions = _type_actions(text, clear=clear, submit=submit)
+        await _perform_key_actions(target, actions, port)
+        _LAST_CONTEXT[port] = target
+    except Exception as exc:  # noqa: BLE001
+        return ToolResult.failure(f"{type(exc).__name__}: {exc}")
+    return ToolResult.success(
+        f"Typed {len(text)} chars in Zen{' and submitted' if submit else ''}",
+        context=target,
+        submitted=submit,
+    )
+
+
+async def zen_press_key(context: ToolContext, args: dict[str, Any]) -> ToolResult:
+    """Send a trusted BiDi key or key chord (e.g. 'Enter', 'Escape', 'Ctrl+a')."""
+    key = str(args.get("key") or "").strip()
+    if not key:
+        return ToolResult.failure("key is required")
+    selector = str(args.get("selector") or "").strip()
+    tab_selector = str(args.get("context") or "").strip()
+    try:
+        parts = [part.strip() for part in key.split("+") if part.strip()]
+        values = [_key_value(part) for part in parts]
+        actions: list[dict[str, Any]] = [{"type": "keyDown", "value": v} for v in values]
+        actions.extend({"type": "keyUp", "value": v} for v in reversed(values))
+        port = _port(args)
+        target = await _current_context(port, tab_selector)
+        if selector:
+            await _focus_selector(target, selector, port)
+        await _perform_key_actions(target, actions, port)
+        _LAST_CONTEXT[port] = target
+    except Exception as exc:  # noqa: BLE001
+        return ToolResult.failure(f"{type(exc).__name__}: {exc}")
+    return ToolResult.success(f"Pressed {key} in Zen", context=target)
+
+
+async def zen_click(context: ToolContext, args: dict[str, Any]) -> ToolResult:
+    """Click an element by CSS selector or visible text using trusted BiDi pointer actions."""
+    selector = str(args.get("selector") or "").strip()
+    match_text = str(args.get("text") or "").strip()
+    if selector.startswith("text=") and not match_text:
+        match_text = selector[5:].strip().strip("\"'")
+        selector = ""
+    if not selector and not match_text:
+        return ToolResult.failure("selector or text is required")
+    tab_selector = str(args.get("context") or "").strip()
+    js = _click_target_js(selector, match_text)
+    try:
+        port = _port(args)
+        target = await _current_context(port, tab_selector)
+        coords = await _evaluate(js, target, port)
+        if not isinstance(coords, dict) or "x" not in coords or "y" not in coords:
+            return ToolResult.failure(
+                f"Element not found ({selector or match_text})"
+            )
+        x = int(coords["x"])
+        y = int(coords["y"])
+        await _perform_mouse_click(target, x, y, port)
+        _LAST_CONTEXT[port] = target
+    except Exception as exc:  # noqa: BLE001
+        return ToolResult.failure(f"{type(exc).__name__}: {exc}")
+    return ToolResult.success(
+        f"Clicked {coords.get('text') or selector or match_text} at ({x}, {y})",
+        context=target,
+        coords=coords,
+    )
+
+
+async def _poll_eval(
+    js: str, target: str, port: int, *, timeout: float = 2.5, interval: float = 0.25
+) -> Any:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        val = await _evaluate(js, target, port)
+        if val:
+            return val
+        if asyncio.get_running_loop().time() >= deadline:
+            return None
+        await asyncio.sleep(interval)
+
+
+def _header_match_js(contact: str) -> str:
+    return (
+        "(() => {"
+        f" const q = {json.dumps(contact.strip().lower())};"
+        " const sels = ['[data-testid=\"conversation-info-header-chat-title\"]','[role=\"main\"] header span[title]','[role=\"main\"] header h1','[role=\"main\"] header h2','header span[title]','header h1','header h2'];"
+        " const seen = [];"
+        " const isAlnum = c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');"
+        " const hasWord = (s, w) => {"
+        "   let p = 0;"
+        "   while ((p = s.indexOf(w, p)) !== -1) {"
+        "     if ((p === 0 || !isAlnum(s[p - 1])) && (p + w.length === s.length || !isAlnum(s[p + w.length]))) return true;"
+        "     p += 1;"
+        "   }"
+        "   return false;"
+        " };"
+        " for (const sel of sels) {"
+        "   for (const el of document.querySelectorAll(sel)) {"
+        "     const r = el.getBoundingClientRect();"
+        "     if (r.width <= 0 || r.height <= 0) continue;"
+        "     const raw = ((el.getAttribute && el.getAttribute('title')) || el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();"
+        "     if (!raw) continue;"
+        "     seen.push(raw);"
+        "     const low = raw.toLowerCase();"
+        "     if (low === q || hasWord(low, q)) return {matched: true, header: raw};"
+        "   }"
+        " }"
+        " return seen.length ? {matched: false, header: seen[0]} : null;"
+        "})()"
+    )
+
+
+def _composer_coords_js() -> str:
+    return (
+        "(() => {"
+        " const sels = ['footer [contenteditable=\"true\"]','[data-testid=\"conversation-compose-box-input\"]','[aria-label*=\"Message\" i][contenteditable=\"true\"]','textarea[placeholder*=\"Message\" i]','[role=\"main\"] [role=\"textbox\"][contenteditable=\"true\"]','div[contenteditable=\"true\"]','textarea'];"
+        " let best = null;"
+        " for (const sel of sels) {"
+        "   for (const el of document.querySelectorAll(sel)) {"
+        "     const r = el.getBoundingClientRect();"
+        "     if (r.width <= 40 || r.height <= 12) continue;"
+        "     const aria = ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('placeholder'))) || '').toLowerCase();"
+        "     if (aria.includes('search')) continue;"
+        "     if (!best || r.top > best.top) best = {el, top: r.top, r};"
+        "   }"
+        "   if (best) break;"
+        " }"
+        " if (!best) return null;"
+        " best.el.scrollIntoView({block:'center', inline:'center'});"
+        " const r = best.el.getBoundingClientRect();"
+        " return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)};"
+        "})()"
+    )
+
+
+async def zen_send_message(context: ToolContext, args: dict[str, Any]) -> ToolResult:
+    """Open/find a web messaging tab, select a contact safely, and send a message in one call."""
+    message = args.get("message")
+    if not isinstance(message, str) or not message.strip():
+        return ToolResult.failure("message is required")
+    contact = str(args.get("contact") or "").strip()
+    url = str(args.get("url") or "").strip()
+    tab_selector = str(args.get("context") or "").strip()
+    try:
+        from urllib.parse import urlparse
+
+        port = _port(args)
+        target = ""
+        if url:
+            host = urlparse(url).netloc.lower()
+            tabs = await list_tabs(port)
+            for tab in tabs:
+                if host and host in (tab.get("url") or "").lower():
+                    target = str(tab.get("actor") or "")
+                    break
+            if not target:
+                created = await _bridge.call("browsingContext.create", {"type": "tab"}, port)
+                target = str(created.get("context") or "")
+                await _bridge.call(
+                    "browsingContext.navigate",
+                    {"context": target, "url": url, "wait": "none"},
+                    port,
+                )
+                await _poll_eval(
+                    "document.readyState !== 'loading' && !!document.querySelector('[contenteditable=\"true\"],input,textarea,[role=\"textbox\"]')",
+                    target,
+                    port,
+                    timeout=6.0,
+                    interval=0.3,
+                )
+        if not target:
+            target = await _current_context(port, tab_selector)
+
+        header_text = ""
+        if contact:
+            hdr = await _evaluate(_header_match_js(contact), target, port)
+            if not (isinstance(hdr, dict) and hdr.get("matched")):
+                search_sel = '[aria-label*="Search" i], [placeholder*="Search" i], [data-testid="search"], input[type="search"], [role="searchbox"]'
+                search_coords = await _evaluate(_click_target_js(search_sel, ""), target, port)
+                if isinstance(search_coords, dict) and "x" in search_coords:
+                    await _perform_mouse_click(target, int(search_coords["x"]), int(search_coords["y"]), port)
+                    await _perform_key_actions(target, _type_actions(contact, clear=True, submit=False), port)
+                contact_coords = await _poll_eval(_click_target_js("", contact), target, port, timeout=2.5)
+                if not isinstance(contact_coords, dict) or "x" not in contact_coords:
+                    return ToolResult.failure(f"Contact not found in Zen: {contact}")
+                await _perform_mouse_click(target, int(contact_coords["x"]), int(contact_coords["y"]), port)
+                hdr = await _poll_eval(_header_match_js(contact), target, port, timeout=1.5)
+                if isinstance(hdr, dict) and not hdr.get("matched"):
+                    return ToolResult.failure(
+                        f"Opened chat '{hdr.get('header')}' does not match '{contact}'; aborted before sending"
+                    )
+            if isinstance(hdr, dict):
+                header_text = str(hdr.get("header") or "")
+
+        comp = await _poll_eval(_composer_coords_js(), target, port, timeout=2.0)
+        if not isinstance(comp, dict) or "x" not in comp:
+            return ToolResult.failure("Message composer not found in Zen")
+        await _perform_mouse_click(target, int(comp["x"]), int(comp["y"]), port)
+        await _perform_key_actions(target, _type_actions(message, submit=True), port)
+        _LAST_CONTEXT[port] = target
+    except Exception as exc:  # noqa: BLE001
+        return ToolResult.failure(f"{type(exc).__name__}: {exc}")
+    who = header_text or contact or "current chat"
+    return ToolResult.success(f"Sent message to {who} in Zen", context=target, header=header_text)
+
+
 async def zen_fullscreen(context: ToolContext, args: dict[str, Any]) -> ToolResult:
     """Put the current Zen media tab into fullscreen and verify it."""
     try:
@@ -484,6 +863,79 @@ def zen_tools() -> list[ToolSpec]:
                 }
             ),
             handler=zen_eval,
+            permission="browser",
+        ),
+        ToolSpec(
+            name="zen_click",
+            description=(
+                "Click an element in Zen by CSS selector or visible text using trusted mouse input "
+                "(ranks exact/smallest matches ahead of containers)."
+            ),
+            parameters=object_schema(
+                {
+                    "selector": string_prop("CSS selector to click"),
+                    "text": string_prop("Visible text to find and click if selector is omitted"),
+                    "context": string_prop("Optional tab index ('0'), URL substring, or BiDi context ID"),
+                    "port": integer_prop("BiDi port"),
+                }
+            ),
+            handler=zen_click,
+            permission="browser",
+        ),
+        ToolSpec(
+            name="zen_type",
+            description=(
+                "Type text into Zen using trusted BiDi keystrokes (works on any web messaging/"
+                "React/Lexical app: WhatsApp, Instagram, Discord, Telegram, Slack, Gmail, LinkedIn). "
+                "Set submit=true to press Enter after typing."
+            ),
+            parameters=object_schema(
+                {
+                    "text": string_prop("Text to type"),
+                    "selector": string_prop("Optional CSS selector to focus before typing"),
+                    "submit": boolean_prop("Press Enter after typing (default false)"),
+                    "clear": boolean_prop("Select-all and clear before typing (default false)"),
+                    "context": string_prop("Optional tab index ('0'), URL substring, or BiDi context ID"),
+                    "port": integer_prop("BiDi port"),
+                },
+                ["text"],
+            ),
+            handler=zen_type,
+            permission="browser",
+        ),
+        ToolSpec(
+            name="zen_press_key",
+            description="Press a trusted key or chord in Zen (e.g. 'Enter', 'Escape', 'Ctrl+a').",
+            parameters=object_schema(
+                {
+                    "key": string_prop("Key or chord (e.g. 'Enter', 'Tab', 'Escape', 'Ctrl+a')"),
+                    "selector": string_prop("Optional CSS selector to focus first"),
+                    "context": string_prop("Optional tab index ('0'), URL substring, or BiDi context ID"),
+                    "port": integer_prop("BiDi port"),
+                },
+                ["key"],
+            ),
+            handler=zen_press_key,
+            permission="browser",
+        ),
+        ToolSpec(
+            name="zen_send_message",
+            description=(
+                "Fast one-call messaging in Zen for any web platform (WhatsApp, Instagram, Discord, "
+                "Telegram, Slack, LinkedIn). Finds/opens the platform tab, searches & verifies the "
+                "exact contact header, types with trusted BiDi keystrokes, and sends."
+            ),
+            parameters=object_schema(
+                {
+                    "message": string_prop("Message text to send"),
+                    "contact": string_prop("Recipient/contact/channel name (omit to reply in open chat)"),
+                    "url": string_prop("Optional platform URL, e.g. 'https://web.whatsapp.com'"),
+                    "context": string_prop("Optional tab index ('0'), URL substring, or BiDi context ID"),
+                    "port": integer_prop("BiDi port"),
+                },
+                ["message"],
+            ),
+            handler=zen_send_message,
             permission="browser",
         ),
         ToolSpec(
