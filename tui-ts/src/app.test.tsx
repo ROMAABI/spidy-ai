@@ -424,6 +424,8 @@ describe("OpenTUI client", () => {
     const { setup } = await mount(current)
     setupRef = setup
 
+    await Bun.sleep(650)
+    await setup.renderOnce()
     const frame = setup.captureCharFrame()
     // Wordmark + tagline + greeting
     expect(frame).toContain("███████╗██████╗ ██╗██████╗ ██╗   ██╗")

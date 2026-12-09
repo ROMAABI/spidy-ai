@@ -1,8 +1,9 @@
 import { For, createEffect, createMemo, on } from "solid-js"
+import { useTerminalDimensions } from "@opentui/solid"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import type { ColorInput } from "@opentui/core"
 import type { Chat } from "../chat"
-import { LAYOUT } from "../layout"
+import { LAYOUT, layoutMode } from "../layout"
 import { colors } from "../theme"
 import { MessageCard } from "./message"
 import { deriveAgentState } from "./agent-state"
@@ -15,6 +16,8 @@ export function Feed(props: {
   onCopy: (text: string) => void
 }) {
   let box: ScrollBoxRenderable | undefined
+  const dims = useTerminalDimensions()
+  const isTiny = createMemo(() => layoutMode(dims().width, dims().height) === "tiny")
   const session = createMemo(() => props.chat.activeSession())
   const messages = createMemo(() => session()?.messages ?? [])
   const streamingId = createMemo(() => props.chat.streamingId())
@@ -62,7 +65,13 @@ export function Feed(props: {
         stickyStart="bottom"
         verticalScrollbarOptions={{ visible: true }}
       >
-        <box flexDirection="column" paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={LAYOUT.composer.reserveRows}>
+        <box
+          flexDirection="column"
+          paddingLeft={1}
+          paddingRight={1}
+          paddingTop={isTiny() ? 0 : 1}
+          paddingBottom={isTiny() ? 1 : LAYOUT.composer.reserveRows}
+        >
           <For each={messages()}>
             {(message) => (
               <MessageCard
@@ -70,6 +79,7 @@ export function Feed(props: {
                 accent={props.accent}
                 streaming={streamingId() === message.id}
                 showThinking={props.chat.showThinking()}
+                tiny={isTiny()}
                 phase={streamingId() === message.id ? liveState().phase : undefined}
                 elapsed={streamingId() === message.id ? liveState().elapsed : undefined}
                 onCopy={props.onCopy}

@@ -1,6 +1,7 @@
 import type { Metrics } from "../chat"
 import { colors } from "../theme"
 import { formatNumber } from "../format"
+import { FRAMES, isReduceMotion, useScheduledFrame } from "../animations"
 
 /**
  * Bottom strip: real context metrics on the left, command hint and version on
@@ -12,13 +13,20 @@ export function StatusBar(props: {
   version?: string
   sessionsHint?: boolean
 }) {
+  const voiceListening = () => props.metrics.voice === "listen"
+  const voiceFrame = useScheduledFrame(voiceListening, FRAMES.voiceMs, () => isReduceMotion())
+  const voiceGlyph = () =>
+    !voiceListening() || isReduceMotion()
+      ? FRAMES.voiceIdle
+      : FRAMES.voiceRings[voiceFrame() % FRAMES.voiceRings.length]!
+
   const left = () => {
     const m = props.metrics
     const parts = [`ctx ${formatNumber(m.contextUsed)}/${formatNumber(m.contextMax)}`]
     if (m.tokPerSec > 0) parts.push(`${m.tokPerSec.toFixed(1)} tok/s`)
     parts.push(`web ${m.websearch ? "on" : "off"}`)
     if (m.screen && m.screen !== "off") parts.push(`screen ${m.screen}`)
-    if (m.voice) parts.push(`voice ${m.voice}`)
+    if (m.voice) parts.push(`voice ${voiceGlyph()}`)
     return parts.join(" · ")
   }
 

@@ -148,30 +148,24 @@ export interface LogoTheme {
 }
 
 /**
- * Build the coloured rows. The face glyphs carry the design's horizontal
- * rose -> magenta -> indigo gradient; the chamfered edges use the same hue
- * darkened towards the page background.
+ * Build the coloured rows. The face glyphs carry a clean 2-stop cyberpunk
+ * red -> blue gradient; the chamfered edges use the same hue darkened towards
+ * the page background.
  */
 export function logoRows(rows: string[], theme: LogoTheme): LogoRow[] {
   const width = Math.max(...rows.map((row) => row.length))
   const page = toHex(theme.page)
-  const designColors = ["#f43f5e", "#c026d3", "#4f46e5"]
-  const anchors = designColors.map((color) => rgbToHsl(toRgb(color)))
-  const arcs = [
-    hueArc(anchors[0]!.h, anchors[1]!.h),
-    hueArc(anchors[1]!.h, anchors[2]!.h),
-  ]
+  const anchors = ["#d93848", "#3b82f6"].map((color) => rgbToHsl(toRgb(color)))
+  const arc = hueArc(anchors[0]!.h, anchors[1]!.h)
 
   const gradientAt = (x: number) => {
     const t = width > 1 ? x / (width - 1) : 0
-    const segment = t < 0.5 ? 0 : 1
-    const local = segment === 0 ? t * 2 : (t - 0.5) * 2
-    const from = anchors[segment]!
-    const to = anchors[segment + 1]!
+    const from = anchors[0]!
+    const to = anchors[1]!
     return {
-      h: from.h + arcs[segment]! * local,
-      s: from.s + (to.s - from.s) * local,
-      l: from.l + (to.l - from.l) * local,
+      h: from.h + arc * t,
+      s: from.s + (to.s - from.s) * t,
+      l: from.l + (to.l - from.l) * t,
     }
   }
 

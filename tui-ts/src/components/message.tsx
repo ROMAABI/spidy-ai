@@ -9,6 +9,7 @@ import { colors } from "../theme"
 import { clockTime, formatNumber, formatSeconds } from "../format"
 import { MarkdownView, PlainView } from "./markdown"
 import { SpiderHeaderSpinner, type SpiderPhase as AgentPhase } from "./spider"
+import { ANIM_COLORS, FRAMES, isReduceMotion, useScheduledFrame } from "../animations"
 
 function summarizeArgs(args: Record<string, unknown>): string {
   const preferred = ["command", "path", "file_path", "pattern", "query", "url", "name", "prompt"]
@@ -23,20 +24,47 @@ function summarizeArgs(args: Record<string, unknown>): string {
   return typeof first === "string" ? first.slice(0, 56) : ""
 }
 
-function ToolBlock(props: { part: Extract<Part, { kind: "tool" }>; accent: ColorInput }) {
+function shortErrorReason(raw?: string): string {
+  const text = (raw ?? "").trim()
+  if (!text) return "failed"
+  const exitMatch = text.match(/exit(?:\s+code)?[:\s]+(-?\d+)/i)
+  if (exitMatch) return `exit ${exitMatch[1]}`
+  const httpMatch = text.match(/\bHTTP\s+(\d{3})\b/i)
+  if (httpMatch) return `HTTP ${httpMatch[1]}`
+  const firstLine = (text.split("\n").find((l) => l.trim()) ?? "").trim().replace(/^Error:\s*/i, "")
+  return firstLine.length > 40 ? `${firstLine.slice(0, 39)}…` : firstLine || "failed"
+}
+
+function ToolBlock(props: {
+  part: Extract<Part, { kind: "tool" }>
+  accent: ColorInput
+  recovered?: boolean
+  expandAll?: boolean
+  tiny?: boolean
+}) {
+  const [expanded, setExpanded] = createSignal(false)
+  const isError = () => props.part.status === "error"
+  const isRunning = () => props.part.status === "running"
+  const threadFrame = useScheduledFrame(isRunning, FRAMES.toolThreadMs, () => isReduceMotion())
+  const thread = () =>
+    isReduceMotion() ? "…" : FRAMES.toolThread[threadFrame() % FRAMES.toolThread.length]!
+  const open = () => expanded() || Boolean(props.expandAll)
   const icon = () =>
-    props.part.status === "running" ? "▸" : props.part.status === "error" ? "✗" : "✓"
-  const color = () =>
-    props.part.status === "running"
-      ? colors().warning
-      : props.part.status === "error"
-        ? colors().danger
-        : colors().success
+    props.part.status === "running" ? "▸" : isError() ? "!" : "✓"
+  const color = () => {
+    if (props.part.status === "running") return colors().warning
+    if (isError()) return props.recovered ? colors().faint : colors().warning
+    return colors().success
+  }
+  const nameColor = () =>
+    isError() ? (props.recovered ? colors().faint : colors().dim) : colors().text
+  const reasonColor = () => (props.recovered ? colors().faint : colors().dim)
   const duration = () =>
     props.part.finishedAt && props.part.startedAt
       ? formatSeconds((props.part.finishedAt - props.part.startedAt) / 1000)
       : ""
   const preview = createMemo(() => {
+    if (isError()) return shortErrorReason(props.part.result)
     const text = (props.part.result ?? "").trim()
     if (!text) return ""
     const firstLine = text.split("\n")[0] ?? ""
@@ -45,24 +73,56 @@ function ToolBlock(props: { part: Extract<Part, { kind: "tool" }>; accent: Color
   const summary = createMemo(() => summarizeArgs(props.part.args))
 
   return (
-    <box
-      flexDirection="column"
-      flexShrink={0}
-      marginTop={1}
-      border={["left"]}
-      borderColor={color()}
-      paddingLeft={1}
+    <Show
+      when={!props.tiny}
+      fallback={
+        <text style={{ fg: isError() ? colors().faint : colors().dim }} height={1} truncate>
+          {`${icon()} ${props.part.name}`}
+        </text>
+      }
     >
-      <box flexDirection="row" height={1} gap={1}>
-        <text style={{ fg: color() }}>
-          <b>{icon()}</b>
+      <box
+        flexDirection="column"
+        flexShrink={0}
+        marginTop={1}
+        border={["left"]}
+        borderColor={isError() ? reasonColor() : color()}
+        paddingLeft={1}
+      >
+      <box
+        flexDirection="row"
+        height={1}
+        gap={1}
+        onMouseDown={isError() ? () => setExpanded(!expanded()) : undefined}
+      >
+        <Show
+          when={!isError()}
+          fallback={<text style={{ fg: color() }}>{icon()}</text>}
+        >
+          <text style={{ fg: color() }}>
+            <b>{icon()}</b>
+          </text>
+        </Show>
+        <text style={{ fg: nameColor() }}>
+          <Show when={!isError()} fallback={props.part.name}>
+            <b>{props.part.name}</b>
+          </Show>
         </text>
-        <text style={{ fg: colors().text }}>
-          <b>{props.part.name}</b>
-        </text>
-        <Show when={summary()}>
-          <text style={{ fg: colors().dim }} truncate>
-            {summary()}
+        <Show when={isError()} fallback={
+          <Show when={isRunning()} fallback={
+            <Show when={summary()}>
+              <text style={{ fg: colors().dim }} truncate>
+                {summary()}
+              </text>
+            </Show>
+          }>
+            <text style={{ fg: ANIM_COLORS.silkDim }} flexShrink={0}>
+              {thread()}
+            </text>
+          </Show>
+        }>
+          <text style={{ fg: reasonColor() }} truncate>
+            {preview()}
           </text>
         </Show>
         <box flexGrow={1} />
@@ -70,15 +130,18 @@ function ToolBlock(props: { part: Extract<Part, { kind: "tool" }>; accent: Color
           <text style={{ fg: colors().faint }}>{duration()}</text>
         </Show>
       </box>
-      <Show when={preview() && props.part.status !== "running"}>
-        <text
-          style={{ fg: props.part.status === "error" ? colors().danger : colors().muted }}
-          truncate
-        >
+      <Show when={!isError() && preview() && props.part.status !== "running"}>
+        <text style={{ fg: colors().muted }} truncate>
           {preview()}
         </text>
       </Show>
+      <Show when={isError() && open() && (props.part.result ?? "").trim()}>
+        <text style={{ fg: reasonColor() }} wrapMode="word">
+          {(props.part.result ?? "").trim()}
+        </text>
+      </Show>
     </box>
+    </Show>
   )
 }
 
@@ -216,6 +279,7 @@ export function MessageCard(props: {
   accent: ColorInput
   streaming: boolean
   showThinking: boolean
+  tiny?: boolean
   phase?: AgentPhase
   elapsed?: number
   onCopy: (text: string) => void
@@ -243,6 +307,10 @@ export function MessageCard(props: {
     return "thinking"
   })
 
+  const hasStreamText = createMemo(() =>
+    props.message.parts.some((p) => p.kind === "text" && p.text.length > 0),
+  )
+
   return (
     <box flexDirection="column" width="100%" flexShrink={0} marginBottom={1}>
       <Show
@@ -254,7 +322,7 @@ export function MessageCard(props: {
                 <b>spidy</b>
               </text>
               <text style={{ fg: colors().faint }}>{clockTime(props.message.createdAt)}</text>
-              <Show when={props.streaming}>
+              <Show when={props.streaming && !hasStreamText()}>
                 <SpiderHeaderSpinner
                   phase={currentPhase()}
                   elapsed={props.elapsed ?? props.message.elapsed ?? 0}
@@ -266,10 +334,18 @@ export function MessageCard(props: {
             </box>
 
             <For each={props.message.parts}>
-              {(part) => (
+              {(part, index) => (
                 <Switch>
                   <Match when={part.kind === "tool"}>
-                    <ToolBlock part={part as Extract<Part, { kind: "tool" }>} accent={props.accent} />
+                    <ToolBlock
+                      part={part as Extract<Part, { kind: "tool" }>}
+                      accent={props.accent}
+                      recovered={props.message.parts
+                        .slice(index() + 1)
+                        .some((p) => p.kind === "tool" && p.status === "done")}
+                      expandAll={props.showThinking}
+                      tiny={props.tiny}
+                    />
                   </Match>
                   <Match when={part.kind === "reasoning"}>
                     <ReasoningBlock
@@ -281,7 +357,11 @@ export function MessageCard(props: {
                   <Match when={part.kind === "text"}>
                     <box flexDirection="column" marginTop={1}>
                       <MarkdownView
-                        content={part.kind === "text" ? part.text : ""}
+                        content={
+                          part.kind === "text"
+                            ? `${part.text}${props.streaming && index() === props.message.parts.length - 1 ? FRAMES.cursor : ""}`
+                            : ""
+                        }
                         accent={props.accent}
                         onCopy={props.onCopy}
                       />

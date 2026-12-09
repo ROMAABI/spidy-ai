@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { SpiderCorridorBar, type SpiderPhase as AgentPhase } from "./spider"
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
@@ -7,7 +8,34 @@ import { attachmentIcon, attachmentLabel, extractPaths, formatBytes, isDirectory
 import type { CommandDef } from "../api"
 import type { QueuedMessage } from "../chat"
 import { colors, type ResolvedTheme } from "../theme"
-import { displayModelName, truncate } from "../format"
+import { displayModelName, formatNumber, truncate } from "../format"
+import { layoutMode } from "../layout"
+import { ANIM_COLORS, isReduceMotion } from "../animations"
+import { formatElapsedMMSS, type VoiceState } from "../voice-input"
+
+export const ICONS = {
+  mic: "\uf130",
+  micPlain: "●",
+  stop: "■",
+  send: "➤",
+} as const
+
+let cachedNerdFont: boolean | null = null
+export function hasNerdFont(): boolean {
+  if (process.env.SPIDY_ICONS === "plain") return false
+  if (cachedNerdFont !== null) return cachedNerdFont
+  try {
+    const out = execFileSync("fc-list", [":", "family"], {
+      encoding: "utf8",
+      timeout: 500,
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+    cachedNerdFont = /\bnerd\b|\bnf\b/i.test(out)
+  } catch {
+    cachedNerdFont = false
+  }
+  return cachedNerdFont
+}
 
 const FALLBACK_COMMANDS: CommandDef[] = [
   { name: "/new", description: "Start a new session" },
@@ -23,6 +51,7 @@ const FALLBACK_COMMANDS: CommandDef[] = [
 export interface Inject {
   id: number
   text: string
+  append?: boolean
 }
 
 /** The Gemini-style prompt: one rounded pill with a status row underneath. */
@@ -56,16 +85,43 @@ export function Composer(props: {
   messageQueue?: QueuedMessage[]
   onRemoveQueueItem?: (id: string) => void
   onClearQueue?: () => void
+  contextUsed?: number
+  contextMax?: number
+  voiceState?: VoiceState
+  voiceElapsed?: number
+  voiceMeter?: string
+  voiceSpinner?: string
+  voiceError?: string
+  onVoiceToggle?: () => void
   /** Shared with the app's global key handler so it knows what the prompt owns. */
   state?: { text: string; paletteOpen: boolean }
 }) {
   const [value, setValue] = createSignal("")
   const [selected, setSelected] = createSignal(0)
   const [dismissed, setDismissed] = createSignal(false)
+  const [micHovered, setMicHovered] = createSignal(false)
   let area: TextareaRenderable | undefined
   const dims = useTerminalDimensions()
-  const placeholder = () =>
-    dims().width < 70 ? "Ask anything…" : "Ask anything… (/ for commands)"
+  const uiMode = createMemo(() => layoutMode(dims().width, dims().height))
+  const isTiny = () => uiMode() === "tiny"
+  const showMicButton = () => Boolean(props.onVoiceToggle) && dims().width >= 16
+  const showSendButton = () => dims().width >= 24
+  const reduce = () => isReduceMotion(dims().width, dims().height)
+  const placeholder = () => {
+    const vst = props.voiceState ?? "idle"
+    const time = formatElapsedMMSS(props.voiceElapsed ?? 0)
+    if (vst === "connecting") return isTiny() ? "…" : "connecting…"
+    if (vst === "recording") {
+      if (isTiny()) return `● ${time}`
+      const meter = !reduce() && props.voiceMeter ? ` ${props.voiceMeter}` : ""
+      return uiMode() === "wide" ? `● rec ${time}${meter}` : `● ${time}${meter}`
+    }
+    if (vst === "processing") {
+      if (isTiny()) return "…"
+      return reduce() ? "transcribing…" : `${props.voiceSpinner ?? "⠋"} transcribing`
+    }
+    return isTiny() ? "Ask…" : dims().width < 70 ? "Ask anything…" : "Ask anything… (/ for commands)"
+  }
 
   const commands = createMemo(() => (props.commands.length ? props.commands : FALLBACK_COMMANDS))
 
@@ -157,7 +213,15 @@ export function Composer(props: {
       () => props.inject?.id,
       () => {
         const injected = props.inject
-        if (injected) setText(injected.text)
+        if (!injected) return
+        if (injected.append) {
+          const current = area?.plainText ?? value()
+          const next = current.trimEnd() ? `${current.trimEnd()} ${injected.text}` : injected.text
+          setText(next)
+        } else {
+          setText(injected.text)
+        }
+        if (props.active) area?.focus()
       },
     ),
   )
@@ -336,64 +400,167 @@ export function Composer(props: {
     </box>
   )
 
-  const Pill = () => (
-    <box
-      flexDirection="column"
-      width={props.width}
-      border
-      borderStyle="rounded"
-      borderColor={props.streaming ? colors().warning : colors().border}
-      backgroundColor={colors().card}
-      paddingLeft={1}
-      paddingRight={1}
-      flexShrink={0}
-    >
-      <box flexDirection="row" alignItems="flex-start" minHeight={1}>
-        <text style={{ fg: colors().muted }} marginRight={1} flexShrink={0}>
-          +
+  const MicButton = (btnProps: { gapRight: boolean }) => {
+    const vst = () => props.voiceState ?? "idle"
+    const micBg = () => {
+      if (vst() === "recording") return ANIM_COLORS.red
+      return micHovered() ? "#475569" : "#334155"
+    }
+    const micFg = () => (vst() === "recording" ? "#ffffff" : colors().text)
+    const micGlyph = () => {
+      if (vst() === "recording") return ICONS.stop
+      if (vst() === "processing") {
+        return reduce() ? "…" : (props.voiceSpinner ?? "⠋")
+      }
+      return hasNerdFont() ? ICONS.mic : ICONS.micPlain
+    }
+    return (
+      <box
+        flexDirection="row"
+        width={3}
+        height={1}
+        marginRight={btnProps.gapRight ? 1 : 0}
+        flexShrink={0}
+        backgroundColor={micBg()}
+        onMouseOver={() => setMicHovered(true)}
+        onMouseOut={() => setMicHovered(false)}
+        onMouseDown={() => props.onVoiceToggle?.()}
+      >
+        <text width={1} height={1} style={{ fg: micFg() }}> </text>
+        <text width={1} height={1} style={{ fg: micFg() }}>
+          <b>{micGlyph()}</b>
         </text>
-        <textarea
-          ref={area}
-          focused
-          flexGrow={1}
-          flexShrink={1}
-          minWidth={8}
-          minHeight={1}
-          maxHeight={5}
-          backgroundColor={colors().card}
-          focusedBackgroundColor={colors().card}
-          textColor={colors().text}
-          focusedTextColor={colors().text}
-          placeholder={placeholder()}
-          placeholderColor={colors().muted}
-          keyBindings={[
-            { name: "return", action: "submit" },
-            { name: "kpenter", action: "submit" },
-            { name: "return", shift: true, action: "newline" },
-            { name: "kpenter", shift: true, action: "newline" },
-          ]}
-          onSubmit={submit}
-          onPaste={onPaste}
-          onContentChange={handleContentChange}
-          onKeyDown={onKeyDown}
-        />
-        <text flexShrink={1} truncate height={1} minWidth={0} marginRight={1} onMouseDown={props.onModel}>
-          <span style={{ fg: colors().text }}>
-            {truncate(displayModelName(props.model) || "no model", modelBudget())}
-          </span>
-          <span style={{ fg: colors().muted }}> ⌄</span>
-        </text>
-        <text
-          bg={props.streaming ? colors().danger : props.accent.accent}
-          style={{ fg: colors().page }}
-          flexShrink={0}
-          height={1}
-          onMouseDown={() => (props.streaming ? props.onStop() : submit())}
-        >
-          <b>{props.streaming ? " ■ " : " ➤ "}</b>
-        </text>
+        <text width={1} height={1} style={{ fg: micFg() }}> </text>
       </box>
-    </box>
+    )
+  }
+
+  const SendButton = () => (
+    <text
+      bg={props.streaming ? colors().danger : props.accent.accent}
+      style={{ fg: colors().page }}
+      flexShrink={0}
+      width={3}
+      height={1}
+      onMouseDown={() => (props.streaming ? props.onStop() : submit())}
+    >
+      <b>{props.streaming ? ` ${ICONS.stop} ` : ` ${ICONS.send} `}</b>
+    </text>
+  )
+
+  const Pill = () => (
+    <Show
+      when={!isTiny()}
+      fallback={
+        <box
+          flexDirection="row"
+          alignItems="center"
+          width={props.width}
+          height={1}
+          backgroundColor={colors().page}
+          flexShrink={0}
+        >
+          <text
+            style={{ fg: props.accent.accent }}
+            marginRight={1}
+            flexShrink={0}
+          >
+            &gt;
+          </text>
+          <textarea
+            ref={area}
+            focused
+            flexGrow={1}
+            flexShrink={1}
+            minWidth={1}
+            height={1}
+            maxHeight={1}
+            marginRight={showMicButton() || showSendButton() ? 1 : 0}
+            wrapMode="none"
+            backgroundColor={colors().page}
+            focusedBackgroundColor={colors().page}
+            textColor={colors().text}
+            focusedTextColor={colors().text}
+            placeholder={placeholder()}
+            placeholderColor={colors().muted}
+            keyBindings={[
+              { name: "return", action: "submit" },
+              { name: "kpenter", action: "submit" },
+              { name: "return", shift: true, action: "newline" },
+              { name: "kpenter", shift: true, action: "newline" },
+            ]}
+            onSubmit={submit}
+            onPaste={onPaste}
+            onContentChange={handleContentChange}
+            onKeyDown={onKeyDown}
+          />
+          <Show when={showMicButton()}>
+            <MicButton gapRight={showSendButton()} />
+          </Show>
+          <Show when={showSendButton()}>
+            <SendButton />
+          </Show>
+        </box>
+      }
+    >
+      <box
+        flexDirection="column"
+        width={props.width}
+        border
+        borderStyle="rounded"
+        borderColor={props.streaming ? colors().warning : colors().border}
+        backgroundColor={colors().card}
+        paddingLeft={1}
+        paddingRight={1}
+        flexShrink={0}
+      >
+        <box flexDirection="row" alignItems="flex-start" minHeight={1}>
+          <text style={{ fg: colors().muted }} marginRight={1} flexShrink={0}>
+            +
+          </text>
+          <textarea
+            ref={area}
+            focused
+            flexGrow={1}
+            flexShrink={1}
+            minWidth={8}
+            minHeight={1}
+            maxHeight={5}
+            marginRight={1}
+            backgroundColor={colors().card}
+            focusedBackgroundColor={colors().card}
+            textColor={colors().text}
+            focusedTextColor={colors().text}
+            placeholder={placeholder()}
+            placeholderColor={colors().muted}
+            keyBindings={[
+              { name: "return", action: "submit" },
+              { name: "kpenter", action: "submit" },
+              { name: "return", shift: true, action: "newline" },
+              { name: "kpenter", shift: true, action: "newline" },
+            ]}
+            onSubmit={submit}
+            onPaste={onPaste}
+            onContentChange={handleContentChange}
+            onKeyDown={onKeyDown}
+          />
+          <Show when={uiMode() === "wide"}>
+            <text flexShrink={1} truncate height={1} minWidth={0} marginRight={1} onMouseDown={props.onModel}>
+              <span style={{ fg: colors().text }}>
+                {truncate(displayModelName(props.model) || "no model", modelBudget())}
+              </span>
+              <span style={{ fg: colors().muted }}> ⌄</span>
+            </text>
+          </Show>
+          <Show when={showMicButton()}>
+            <MicButton gapRight={showSendButton()} />
+          </Show>
+          <Show when={showSendButton()}>
+            <SendButton />
+          </Show>
+        </box>
+      </box>
+    </Show>
   )
 
   const StatusRow = () => (
@@ -402,34 +569,60 @@ export function Composer(props: {
       width={props.width}
       height={1}
       justifyContent="space-between"
-      marginTop={1}
+      marginTop={isTiny() || (uiMode() === "medium" && dims().height < 16) ? 0 : 1}
       flexShrink={0}
     >
       <Show
+        when={!(props.voiceState === "error" && props.voiceError)}
+        fallback={
+          <text style={{ fg: colors().warning }} truncate>
+            {props.voiceError}
+          </text>
+        }
+      >
+      <Show
         when={props.streaming}
         fallback={
-          <>
-            <box flexDirection="row" flexShrink={0}>
-              <text
-                bg={props.mode === "agent" ? props.accent.accent : colors().element}
-                style={{ fg: props.mode === "agent" ? colors().page : colors().dim }}
+          <Show
+            when={uiMode() === "wide"}
+            fallback={
+              <Show
+                when={uiMode() === "medium"}
+                fallback={
+                  <text style={{ fg: colors().faint }} truncate>
+                    {`${props.mode} · ctx ${formatNumber(props.contextUsed ?? 0)}`}
+                  </text>
+                }
               >
-                <b>{" "}{props.mode}{" "}</b>
+                <text style={{ fg: colors().faint }} truncate>
+                  {`${props.mode} · tab mode · ctx ${formatNumber(props.contextUsed ?? 0)}/${formatNumber(props.contextMax ?? 0)}`}
+                </text>
+              </Show>
+            }
+          >
+            <>
+              <box flexDirection="row" flexShrink={0}>
+                <text
+                  bg={props.mode === "agent" ? props.accent.accent : colors().element}
+                  style={{ fg: props.mode === "agent" ? colors().page : colors().dim }}
+                >
+                  <b>{" "}{props.mode}{" "}</b>
+                </text>
+                <text style={{ fg: colors().faint }}> tab mode</text>
+              </box>
+              <text flexShrink={0} truncate>
+                <span style={{ fg: colors().faint }}>{props.provider}</span>
+                <Show when={props.provider}>
+                  <span style={{ fg: colors().faint }}> · </span>
+                </Show>
+                <span style={{ fg: colors().faint }}>ctrl+k models</span>
+                <Show when={props.width >= 70}>
+                  <span style={{ fg: colors().faint }}> · ctrl+o attach</span>
+                  <span style={{ fg: colors().faint }}> · ctrl+b sidebar</span>
+                </Show>
               </text>
-              <text style={{ fg: colors().faint }}> tab mode</text>
-            </box>
-            <text flexShrink={0} truncate>
-              <span style={{ fg: colors().faint }}>{props.provider}</span>
-              <Show when={props.provider}>
-                <span style={{ fg: colors().faint }}> · </span>
-              </Show>
-              <span style={{ fg: colors().faint }}>ctrl+k models</span>
-              <Show when={props.width >= 70}>
-                <span style={{ fg: colors().faint }}> · ctrl+o attach</span>
-                <span style={{ fg: colors().faint }}> · ctrl+b sidebar</span>
-              </Show>
-            </text>
-          </>
+            </>
+          </Show>
         }
       >
         <SpiderCorridorBar
@@ -438,6 +631,7 @@ export function Composer(props: {
           width={props.width}
           tokensPerSecond={props.tokensPerSecond}
         />
+      </Show>
       </Show>
     </box>
   )

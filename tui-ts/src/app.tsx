@@ -8,12 +8,13 @@ import { activeThemeMode, colors, isThemeMode, setTheme, setThemeMode, theme, TH
 import { loadPrefs, savePrefs } from "./prefs"
 import { Feed } from "./components/feed"
 import { Sidebar } from "./components/sidebar"
-import { LAYOUT, SIDEBAR_HIDE_BELOW, SIDEBAR_WIDTH } from "./layout"
+import { LAYOUT, SIDEBAR_HIDE_BELOW, SIDEBAR_WIDTH, layoutMode } from "./layout"
 import { Header } from "./components/topbar"
 import { Landing } from "./components/landing"
 import { Composer, type Inject } from "./components/composer"
 import { StatusBar } from "./components/statusbar"
 import { deriveAgentState } from "./components/agent-state"
+import { createVoiceController } from "./voice-input"
 import {
   ModelPicker,
   HelpOverlay,
@@ -66,6 +67,14 @@ export function App(props: { chat: Chat }) {
   onCleanup(() => {
     if (noticeTimer) clearTimeout(noticeTimer)
     if (leaderTimer) clearTimeout(leaderTimer)
+    voice.dispose()
+  })
+
+  const voice = createVoiceController({
+    onTranscript: (text, autoSend) => {
+      if (autoSend) void props.chat.send(text)
+      else injectText(text, true)
+    },
   })
 
   // Narrow terminals drop the sidebar automatically; a manual ctrl+b choice
@@ -120,8 +129,8 @@ export function App(props: { chat: Chat }) {
     savePrefs({ ...loadPrefs(), themeMode: mode })
   }
 
-  const injectText = (text: string) => {
-    setInject({ id: (inject()?.id ?? 0) + 1, text })
+  const injectText = (text: string, append = false) => {
+    setInject({ id: (inject()?.id ?? 0) + 1, text, append })
     setFocusSignal((prev) => prev + 1)
   }
 
@@ -227,6 +236,11 @@ export function App(props: { chat: Chat }) {
       closeSidebarOverlay()
       return
     }
+    if (key.name === "escape" && voice.state() === "recording") {
+      key.preventDefault()
+      voice.cancel()
+      return
+    }
 
     const ctrl = key.ctrl === true
     const mods = key as { alt?: boolean; meta?: boolean; option?: boolean; sequence?: string }
@@ -254,6 +268,12 @@ export function App(props: { chat: Chat }) {
     if (ctrl && name === "x") {
       key.preventDefault()
       startLeader()
+      return
+    }
+
+    if (ctrl && name === "r") {
+      key.preventDefault()
+      voice.toggle()
       return
     }
 
@@ -779,9 +799,13 @@ export function App(props: { chat: Chat }) {
       dims().width - (sidebarInline() ? SIDEBAR_WIDTH(dims().width) + LAYOUT.sidebar.gutter : 0),
     )
 
-  /** Gemini-style pill: 70% of the main area, clamped to a sane range. */
+  const uiMode = createMemo(() => layoutMode(dims().width, dims().height))
+
+  /** Gemini-style pill: 70% of the main area in wide, full-width in medium/tiny. */
   const pillWidth = () => {
     const main = contentWidth()
+    if (uiMode() === "tiny") return main
+    if (uiMode() === "medium") return Math.max(20, main - 2)
     return Math.min(main - 4, Math.max(46, Math.round(main * 0.7)))
   }
 
@@ -830,6 +854,14 @@ export function App(props: { chat: Chat }) {
       messageQueue={props.chat.messageQueue()}
       onRemoveQueueItem={(id) => props.chat.dequeueMessage(id)}
       onClearQueue={() => props.chat.clearQueue()}
+      contextUsed={metrics().contextUsed}
+      contextMax={metrics().contextMax}
+      voiceState={voice.state()}
+      voiceElapsed={voice.elapsedSec()}
+      voiceMeter={voice.meterText(5)}
+      voiceSpinner={voice.spinnerGlyph()}
+      voiceError={voice.errorMsg()}
+      onVoiceToggle={() => voice.toggle()}
       state={composerState}
     />
   )
@@ -888,12 +920,14 @@ export function App(props: { chat: Chat }) {
           flexGrow={1}
           minWidth={0}
         >
-          <Header
-            title={activeSession()?.title ?? "New session"}
-            model={info()?.model ?? ""}
-            width={contentWidth()}
-            dot={() => props.chat.connected()}
-          />
+          <Show when={!(landing() && uiMode() !== "wide")}>
+            <Header
+              title={activeSession()?.title ?? "New session"}
+              model={info()?.model ?? ""}
+              width={contentWidth()}
+              dot={() => props.chat.connected()}
+            />
+          </Show>
 
           <Show when={notice()}>
             <box flexShrink={0} paddingLeft={2} paddingRight={2} height={1}>
@@ -923,17 +957,21 @@ export function App(props: { chat: Chat }) {
                   onCopy={copyText}
                 />
                 <ComposerBlock placement="above" />
-                <box height={1} flexShrink={0} />
-                <StatusBar metrics={metrics()} width={contentWidth()} version={info()?.version} sessionsHint={!sidebar()} />
+                <Show when={uiMode() !== "tiny"}>
+                  <box height={1} flexShrink={0} />
+                  <StatusBar metrics={metrics()} width={contentWidth()} version={info()?.version} sessionsHint={!sidebar()} />
+                </Show>
               </box>
             }
           >
             <box flexDirection="column" flexGrow={1} minHeight={0}>
-              <Landing>
+              <Landing model={info()?.model ?? ""} connected={props.chat.connected()}>
                 <ComposerBlock placement="below" />
               </Landing>
-              <box height={1} flexShrink={0} />
-              <StatusBar metrics={metrics()} width={contentWidth()} version={info()?.version} sessionsHint={!sidebar()} />
+              <Show when={uiMode() === "wide"}>
+                <box height={1} flexShrink={0} />
+                <StatusBar metrics={metrics()} width={contentWidth()} version={info()?.version} sessionsHint={!sidebar()} />
+              </Show>
             </box>
           </Show>
         </box>

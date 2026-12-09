@@ -2,6 +2,15 @@
  * Shared shell layout constants. Sidebar sizing has one source of truth so the
  * main area, composer and top bar stay in sync when the terminal is resized.
  */
+export type LayoutMode = "wide" | "medium" | "tiny"
+
+/** Responsive layout mode for terminal width (cols) and height (rows). */
+export function layoutMode(cols: number, rows: number): LayoutMode {
+  if (cols < 40 || rows < 12) return "tiny"
+  if (cols >= 70 && rows >= 24) return "wide"
+  return "medium"
+}
+
 /** Hide the rail below this terminal width (≈60% of a 200-col screen). */
 export const SIDEBAR_HIDE_BELOW = 120
 

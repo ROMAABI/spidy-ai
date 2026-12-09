@@ -42,6 +42,8 @@ describe("sidebar layout", () => {
     [90, 30],
     [72, 24],
     [60, 20],
+    [40, 12],
+    [30, 8],
   ]
   for (const [width, height] of sizes) {
     test(`shell has no overflow at ${width}x${height}`, async () => {
@@ -51,16 +53,24 @@ describe("sidebar layout", () => {
       const setup = await testRender(() => <App chat={chat} />, { width, height })
       setups.push(setup)
       await setup.renderOnce()
-      const lines = setup.captureCharFrame().split("\n").filter((line, index) =>
+      const frame = setup.captureCharFrame()
+      const lines = frame.split("\n").filter((line, index) =>
         index < height || line.length > 0,
       )
       expect(lines.length).toBe(height)
       for (const line of lines) expect(line.length).toBe(width)
       // The rail is shown at the threshold and above, hidden below it.
-      expect(setup.captureCharFrame().includes("◆ spidy")).toBe(width >= SIDEBAR_HIDE_BELOW)
-      if (width < SIDEBAR_HIDE_BELOW) {
-        expect(setup.captureCharFrame()).toContain("ctrl+b sessions")
-        expect(setup.captureCharFrame()).toContain("Where should we start?")
+      expect(frame.includes("◆ spidy")).toBe(width >= SIDEBAR_HIDE_BELOW)
+      if (width >= 70 && height >= 24) {
+        if (width < SIDEBAR_HIDE_BELOW) expect(frame).toContain("ctrl+b sessions")
+        expect(frame).toContain("Where should we start?")
+      } else if (width >= 40 && height >= 12) {
+        expect(frame).toContain("spidy ●")
+        expect(frame).toContain("tab mode · ctx")
+      } else {
+        expect(frame).toContain("spidy ●")
+        expect(frame).toContain("> ")
+        expect(frame).toContain("· ctx 0")
       }
     })
   }
