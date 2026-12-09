@@ -255,12 +255,15 @@ class AgentOrchestrator:
         )),
         ("browser", re.compile(
             r"\b(browser|playwright|chromium|chrome|tab|tabs|webpage|website|site|navigate|"
-            r"click|form|login|scrape|snapshot|eval|url|https?://|youtube|spotify|soundcloud|instagram)\b",
+            r"click|form|login|scrape|snapshot|eval|url|https?://|youtube|spotify|soundcloud|"
+            r"instagram|linkedin|google|wikipedia)\b|"
+            r"\b[a-z0-9-]+\.(?:com|org|net|io|dev|app|in|co|ai)\b",
             re.IGNORECASE,
         )),
         ("zen", re.compile(
             r"\b(zen|zen_|firefox|tab|tabs|browser|youtube|yt|spotify|soundcloud|instagram|"
-            r"video|reel|reels|play|pause|music|song|fullscreen|fullwidth|unmute|watch|https?://)\b",
+            r"linkedin|video|reel|reels|play|pause|music|song|fullscreen|fullwidth|unmute|"
+            r"watch|https?://)\b|\b[a-z0-9-]+\.(?:com|org|net|io|dev|app|in|co|ai)\b",
             re.IGNORECASE,
         )),
         ("git", re.compile(
@@ -269,8 +272,9 @@ class AgentOrchestrator:
             re.IGNORECASE,
         )),
         ("web", re.compile(
-            r"\b(web_search|webfetch|search the web|look up|fetch|scrape|https?://|"
-            r"price|buy|latest|news|availability)\b",
+            r"\b(web|web_search|webfetch|search|google|wikipedia|weather|localhost|look up|"
+            r"fetch|scrape|https?://|price|buy|latest|news|availability)\b|"
+            r"\b[a-z0-9-]+\.(?:com|org|net|io|dev|app|in|co|ai)\b",
             re.IGNORECASE,
         )),
         ("lsp", re.compile(
@@ -283,7 +287,8 @@ class AgentOrchestrator:
         )),
         ("notify", re.compile(r"\b(notify|notification|alert|remind)\b", re.IGNORECASE)),
         ("automation", re.compile(
-            r"\b(automation|automate|schedule|cron|timer|interval|recurring|nod)\b",
+            r"\b(automation|automate|schedule|cron|timer|interval|recurring|nod)\b|"
+            r"\b\d+\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes)\s+(?:aprom|after|later)\b",
             re.IGNORECASE,
         )),
     )
@@ -679,7 +684,7 @@ class AgentOrchestrator:
         attached = False
         for message in messages:
             image = (message.get("metadata") or {}).get("screen_frame")
-            if image:
+            if image and getattr(self, "vision", True):
                 conversation.append(
                     {
                         "role": "user",

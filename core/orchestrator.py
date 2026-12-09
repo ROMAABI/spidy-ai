@@ -27,7 +27,11 @@ _CURRENT_YEAR = datetime.now().year
 
 _REALTIME_PATTERNS = [
     "latest",
-    "current",
+    "current price",
+    "current weather",
+    "current news",
+    "weather",
+    "temperature",
     "recent",
     "newest",
     "breaking",
@@ -50,7 +54,9 @@ _REALTIME_PATTERNS = [
     "election",
     "winner",
     "score",
-    "result",
+    "exam result",
+    "match result",
+    "election result",
     "upsc",
     "syllabus",
     "candidate",

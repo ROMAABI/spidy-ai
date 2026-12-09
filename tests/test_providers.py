@@ -334,3 +334,14 @@ def test_native_stream_falls_back_on_connect_or_read_error(monkeypatch, exc_cls)
     assert attempts == ["primary-550b", "fallback-120b"]
     assert "".join(e.text for e in events if e.type == "text") == "ok"
     assert any(r.get("type") == "model_fallback" and r.get("from") == "primary-550b" for r in fallback_logs)
+
+
+def test_native_stream_raises_on_sse_error_chunk(monkeypatch) -> None:
+    """HTTP 200 SSE stream carrying an OpenAI/NIM error payload must raise instead of returning empty."""
+    chunks = [
+        'data: {"error":{"message":"Received multimodal data but multimodal processing is not enabled.","type":"invalid_request_error","code":400}}',
+        "data: [DONE]",
+    ]
+    provider = NativeToolProvider(Settings(model="test"))
+    with pytest.raises(RuntimeError, match="multimodal"):
+        run_stream(provider, monkeypatch, FakeResponse(chunks))

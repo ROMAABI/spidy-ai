@@ -552,14 +552,15 @@ class AgentRuntime:
             )
             from core.screen import screen_recorder, screen_watcher
 
+            from core.attachments import multimodal_messages, recent_attachment_messages, vision_supported
+
             screen_watcher.configure(self.settings)
             orchestrator.screen_watcher = screen_watcher
             orchestrator.task_id = run.run_id
             orchestrator.vision = bool(
                 getattr(self.settings, "screen_watcher_vision", True)
-            )
+            ) and vision_supported(self.settings.base_url, self.settings.model)
             run.emit({"type": "screen_state", "active": False, "recording": False})
-            from core.attachments import multimodal_messages, recent_attachment_messages
 
             messages, stale = recent_attachment_messages(messages)
             if stale:
@@ -571,12 +572,11 @@ class AgentRuntime:
                     },
                 )
             messages = multimodal_messages(messages)
-            from core.attachments import vision_supported
 
             if any(
                 msg.get("attachments")
                 for msg in messages
-            ) and not vision_supported(self.settings.base_url):
+            ) and not vision_supported(self.settings.base_url, self.settings.model):
                 run.emit(
                     {
                         "type": "error",

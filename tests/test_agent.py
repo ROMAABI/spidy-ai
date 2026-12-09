@@ -1070,3 +1070,21 @@ def test_tool_group_escape_hatch_unlocks_zen_and_browser_by_step_2(
     assert "browser_navigate" in call_provider.seen_tool_names[1]
     assert not any(e.type == "completion_warning" for e in events2)
     assert any(e.type == "complete" for e in events2)
+
+
+def test_text_only_nim_disables_screen_frame_attachment(tmp_path: Path) -> None:
+    from core.attachments import vision_supported
+    from core.nim import NIM_BASE_URL
+
+    assert vision_supported(NIM_BASE_URL, "nvidia/nemotron-3-ultra-550b-a55b") is False
+    assert vision_supported(NIM_BASE_URL, "nvidia/nemotron-3.5-super-vl-120b-a12b") is True
+
+    agent = AgentOrchestrator(settings=Settings(model="test"), workspace_dir=str(tmp_path))
+    agent.vision = False
+    conv = [{"role": "system", "content": "sys"}, {"role": "user", "content": "open youtube"}]
+    agent._attach_tool_frame(
+        conv,
+        [{"metadata": {"screen_frame": "data:image/jpeg;base64,abc", "screen_ocr": "YouTube search"}}],
+    )
+    assert not any(isinstance(m.get("content"), list) for m in conv)
+    assert any("YouTube search" in str(m.get("content")) for m in conv)

@@ -86,8 +86,36 @@ def payload_bytes(attachments: list[dict[str, Any]]) -> int:
     return total
 
 
-def vision_supported(base_url: str) -> bool:
-    """True when llama.cpp was started with --mmproj (vision modality enabled)."""
+_VISION_MODEL_HINTS = (
+    "-vl",
+    "vl-",
+    "vision",
+    "omni",
+    "gemma-4",
+    "gemma4",
+    "pixtral",
+    "llava",
+    "gpt-4o",
+    "gpt-4.1",
+    "claude-3",
+    "claude-sonnet-4",
+    "claude-opus-4",
+    "gemini",
+)
+
+
+def model_supports_vision(model: str) -> bool:
+    """True when a remote/NIM model identifier indicates multimodal vision support."""
+    low = (model or "").strip().lower()
+    return bool(low) and any(hint in low for hint in _VISION_MODEL_HINTS)
+
+
+def vision_supported(base_url: str, model: str = "") -> bool:
+    """True when the active endpoint/model supports image_url inputs."""
+    from core.nim import is_local_endpoint, is_nim_endpoint
+
+    if is_nim_endpoint(base_url) or (model and not is_local_endpoint(base_url)):
+        return model_supports_vision(model)
     try:
         import httpx
 

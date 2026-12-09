@@ -291,6 +291,21 @@ class NativeToolProvider:
                                 self._last_timings = dict(data["timings"])
                                 usage = self._merge_usage(usage, self._timings_to_usage(data["timings"]))
 
+                            if isinstance(data.get("error"), dict):
+                                err = data["error"]
+                                err_msg = str(err.get("message") or err)
+                                err_code = err.get("code")
+                                if any(
+                                    needle in err_msg.lower()
+                                    for needle in ("context length", "context window", "too many tokens", "maximum context")
+                                ):
+                                    raise ContextOverflowError(err_msg[:1000])
+                                if isinstance(err_code, int) and err_code in (429, 500, 502, 503, 504):
+                                    req = httpx.Request("POST", url)
+                                    resp = httpx.Response(err_code, request=req, text=err_msg)
+                                    raise httpx.HTTPStatusError(err_msg, request=req, response=resp)
+                                raise RuntimeError(f"Provider stream error: {err_msg}")
+
                             choices = data.get("choices") or []
                             if not choices:
                                 continue
